@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/api";
 import { ApiError, publicFetch } from "@/lib/publicApi";
 import { DUMMY_PRODUCTS, dummyArtisan } from "@/lib/dummyData";
+import { getLocalListings, updateLocalListing } from "@/lib/localMarket";
 import type {
   ArtisanProfile,
   ArtisanStorefront,
@@ -83,8 +84,14 @@ export async function createProduct(input: ProductInput): Promise<Product> {
   return res.product;
 }
 
+function allFallbackProducts(): Product[] {
+  const local = getLocalListings().filter((p) => p.status !== "removed");
+  const seen = new Set(local.map((p) => p.id));
+  return [...local, ...DUMMY_PRODUCTS.filter((p) => !seen.has(p.id))];
+}
+
 function filterDummyFeed(filters: FeedFilters): ProductFeed {
-  let items = [...DUMMY_PRODUCTS];
+  let items = allFallbackProducts();
   if (filters.category) {
     items = items.filter((p) => p.category === filters.category);
   }
@@ -205,6 +212,21 @@ export async function updateArtisanProfile(
 
 /** Public product detail + artisan summary. */
 export async function fetchProduct(id: string): Promise<ProductDetail> {
+  const localProduct = getLocalListings().find((p) => p.id === id);
+  if (localProduct) {
+    return {
+      product: localProduct,
+      artisan: {
+        uid: localProduct.artisanId,
+        name: localProduct.region ? `Artisan Studio · ${localProduct.region}` : "Your Studio",
+        photoUrl: null,
+        avgRating: 5.0,
+        ratingCount: 1,
+        verificationStatus: "verified",
+        phoneVerified: true,
+      },
+    };
+  }
   try {
     return await publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`);
   } catch (err) {
@@ -216,7 +238,7 @@ export async function fetchProduct(id: string): Promise<ProductDetail> {
           product: demoProduct,
           artisan: {
             uid: artisan?.uid ?? demoProduct.artisanId,
-            name: artisan?.storeName ?? artisan?.name ?? "Rwandan Artisan",
+            name: artisan?.storeName ?? artisan?.name ?? "African Artisan",
             photoUrl: artisan?.photoUrl ?? null,
             avgRating: artisan?.avgRating ?? null,
             ratingCount: artisan?.ratingCount ?? 0,
@@ -232,6 +254,10 @@ export async function fetchProduct(id: string): Promise<ProductDetail> {
 
 /** Public bid summary (count + highest). */
 export async function fetchBidSummary(productId: string): Promise<BidSummary> {
+  const localProduct = getLocalListings().find((p) => p.id === productId);
+  if (localProduct) {
+    return { bidCount: 0, highestBid: null, currency: localProduct.priceCurrency };
+  }
   try {
     return await publicFetch<BidSummary>(`/products/${encodeURIComponent(productId)}/bids`);
   } catch (err) {
@@ -301,8 +327,14 @@ export async function reserveProduct(productId: string): Promise<{ product: Prod
 
 /** The artisan's own listings (all statuses). */
 export async function fetchMyListings(): Promise<Product[]> {
-  const res = await apiFetch<{ products: Product[] }>("/products/mine");
-  return res.products;
+  const local = getLocalListings();
+  try {
+    const res = await apiFetch<{ products: Product[] }>("/products/mine");
+    const seen = new Set(res.products.map((p) => p.id));
+    return [...local.filter((p) => !seen.has(p.id)), ...res.products];
+  } catch {
+    return local;
+  }
 }
 
 /** Fields an artisan may change after creating a listing. */
@@ -340,6 +372,8 @@ export interface ProductUpdateInput {
 
 /** PATCH /products/:id — the artisan edits one of their own listings. */
 export async function updateProduct(id: string, input: ProductUpdateInput): Promise<Product> {
+  const localUpdated = updateLocalListing(id, input);
+  if (localUpdated) return localUpdated;
   const res = await apiFetch<{ product: Product }>(`/products/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(input),

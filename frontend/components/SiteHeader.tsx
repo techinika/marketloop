@@ -5,63 +5,91 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/cn";
-import { AccountMenu, WalletBalance } from "@/components/AccountMenu";
-import { NotificationBell } from "@/components/NotificationBell";
+import { useCart } from "@/components/CartContext";
+import { AccountMenu } from "@/components/AccountMenu";
+import { useMe } from "@/lib/useMe";
 
-function Wordmark({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <Link
-      href={href}
-      className="heading flex items-center text-lg text-foreground"
-    >
-      {children}
-    </Link>
-  );
-}
-
-function MainNavLink({ href, children }: { href: string; children: React.ReactNode }) {
-  const pathname = usePathname();
-  const active = href === "/explore" ? pathname === "/explore" : pathname.startsWith(href);
-  return (
-    <Link
-      href={href}
-      className={cn(
-        "rounded-full px-4 py-2 text-sm font-medium transition-colors",
-        active
-          ? "bg-surface-muted text-foreground"
-          : "text-secondary hover:bg-surface-muted hover:text-foreground",
-      )}
-    >
-      {children}
-    </Link>
-  );
-}
+const NAV_LINKS = [
+  { href: "/explore", label: "Discover" },
+  { href: "/artisan", label: "Artisans" },
+  { href: "/sell/new", label: "Sell Craft" },
+  { href: "/dashboard", label: "My Orders" },
+];
 
 function MainHeader() {
+  const pathname = usePathname();
+  const { count, openCart } = useCart();
+  const { firebaseUser } = useMe();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-      <div className="container-page flex h-14 items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <Wordmark href="/">Handi</Wordmark>
-          <nav className="ml-4 hidden items-center gap-1 md:flex">
-            <MainNavLink href="/explore">Discover</MainNavLink>
-            <MainNavLink href="/sell/new">Sell your craft</MainNavLink>
-          </nav>
-        </div>
+    <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
+      <div className="container-page flex h-16 items-center justify-between gap-8">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <Link
+          href="/"
+          className="heading text-xl text-foreground whitespace-nowrap shrink-0"
+        >
+          Handi
+        </Link>
 
-        <div className="flex items-center gap-2">
-          <WalletBalance />
-          <NotificationBell />
-          <AccountMenu />
+        {/* Zone 2: Clean single-line navigation links */}
+        <nav className="hidden items-center gap-7 md:flex" aria-label="Main">
+          {NAV_LINKS.map((link) => {
+            const active =
+              link.href === "/explore"
+                ? pathname === "/explore" || pathname.startsWith("/c/")
+                : pathname.startsWith(link.href);
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={cn(
+                  "text-sm font-medium whitespace-nowrap shrink-0 transition-colors underline-offset-4 hover:text-foreground hover:underline",
+                  active ? "text-foreground underline" : "text-secondary",
+                )}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Primary action (Bag) + optional signed-in menu */}
+        <div className="flex items-center gap-3 shrink-0">
+          {firebaseUser && <AccountMenu />}
 
           <button
             type="button"
-            aria-label="Menu"
+            onClick={openCart}
+            className="btn btn-primary h-10 px-4 text-sm"
+            aria-label={`Shopping bag with ${count} items`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="size-4"
+              aria-hidden="true"
+            >
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            <span className="whitespace-nowrap">
+              Bag{count > 0 ? ` (${count})` : ""}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Toggle menu"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="flex size-9 items-center justify-center rounded-full text-secondary transition-colors hover:bg-surface-muted hover:text-foreground md:hidden"
+            className="flex size-10 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-surface-muted hover:text-foreground md:hidden"
           >
             {mobileOpen ? (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-5" aria-hidden="true">
@@ -80,56 +108,24 @@ function MainHeader() {
       </div>
 
       {mobileOpen && (
-        <nav className="border-t border-border bg-surface md:hidden">
+        <nav className="border-t border-border bg-surface md:hidden" aria-label="Mobile">
           <div className="container-page flex flex-col gap-1 py-3">
-            <Link
-              href="/explore"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              Discover
-            </Link>
-            <Link
-              href="/sell/new"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              Sell your craft
-            </Link>
-            <Link
-              href="/dashboard"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              Dashboard
-            </Link>
-            <Link
-              href="/my-bids"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              My Bids
-            </Link>
+            {NAV_LINKS.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
+              >
+                {link.label}
+              </Link>
+            ))}
             <Link
               href="/sell/my-listings"
               onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
+              className="rounded-lg px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
             >
               My Listings
-            </Link>
-            <Link
-              href="/dashboard/storefront"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              Storefront
-            </Link>
-            <Link
-              href="/wallet"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-xl px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              Wallet
             </Link>
           </div>
         </nav>
@@ -138,41 +134,39 @@ function MainHeader() {
   );
 }
 
-function AdminNavLink({ href, children }: { href: string; children: React.ReactNode }) {
-  const pathname = usePathname();
-  const active = href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
-  return (
-    <Link
-      href={href}
-      className={cn(
-        "rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
-        active
-          ? "bg-surface-muted text-foreground"
-          : "text-secondary hover:bg-surface-muted hover:text-foreground",
-      )}
-    >
-      {children}
-    </Link>
-  );
-}
-
 function AdminHeader() {
+  const pathname = usePathname();
+  const links = [
+    { href: "/admin", label: "Overview" },
+    { href: "/admin/orders", label: "Orders" },
+    { href: "/admin/verifications", label: "Verifications" },
+    { href: "/admin/users", label: "Users" },
+  ];
+
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
-      <div className="container-page flex h-14 items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <Wordmark href="/admin">Handi Admin</Wordmark>
-          <nav className="ml-4 flex items-center gap-1">
-            <AdminNavLink href="/admin">Overview</AdminNavLink>
-            <AdminNavLink href="/admin/orders">Orders</AdminNavLink>
-            <AdminNavLink href="/admin/verifications">Verifications</AdminNavLink>
-            <AdminNavLink href="/admin/users">Users</AdminNavLink>
-          </nav>
-        </div>
-        <Link
-          href="/explore"
-          className="rounded-full px-3.5 py-1.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-        >
+    <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
+      <div className="container-page flex h-16 items-center justify-between gap-8">
+        <Link href="/admin" className="heading text-xl text-foreground whitespace-nowrap shrink-0">
+          Handi Admin
+        </Link>
+        <nav className="hidden items-center gap-6 md:flex">
+          {links.map((l) => {
+            const active = l.href === "/admin" ? pathname === "/admin" : pathname.startsWith(l.href);
+            return (
+              <Link
+                key={l.href}
+                href={l.href}
+                className={cn(
+                  "text-sm font-medium whitespace-nowrap shrink-0 transition-colors hover:text-foreground",
+                  active ? "text-foreground underline underline-offset-4" : "text-secondary",
+                )}
+              >
+                {l.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <Link href="/explore" className="btn btn-secondary h-9 px-4 text-sm">
           Back to site
         </Link>
       </div>
@@ -180,9 +174,7 @@ function AdminHeader() {
   );
 }
 
-/** Shared top nav: main header for the marketplace, a slim admin header under /admin. */
 export function SiteHeader() {
   const pathname = usePathname();
-  const isAdminArea = pathname.startsWith("/admin");
-  return isAdminArea ? <AdminHeader /> : <MainHeader />;
+  return pathname.startsWith("/admin") ? <AdminHeader /> : <MainHeader />;
 }

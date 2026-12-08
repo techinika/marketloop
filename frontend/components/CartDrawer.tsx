@@ -1,0 +1,430 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+
+import { useCart } from "@/components/CartContext";
+import { useToast } from "@/components/ui/Toast";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { saveLocalOrder, type LocalOrder } from "@/lib/localMarket";
+import { cn } from "@/lib/cn";
+
+export function CartDrawer() {
+  const { items, count, isOpen, closeCart, updateQuantity, removeItem, clearCart } = useCart();
+  const { toast } = useToast();
+
+  const [step, setStep] = useState<"bag" | "checkout" | "receipt">("bag");
+  const [buyerName, setBuyerName] = useState("");
+  const [buyerPhone, setBuyerPhone] = useState("");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"momo" | "card">("momo");
+  const [error, setError] = useState<string | null>(null);
+  const [placedOrder, setPlacedOrder] = useState<LocalOrder | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeCart();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, closeCart]);
+
+  if (!isOpen) return null;
+
+  const primaryCurrency = items[0]?.product.priceCurrency ?? "RWF";
+  const subtotal = items.reduce(
+    (sum, item) => sum + item.product.priceAmount * item.quantity,
+    0,
+  );
+  const deliveryFee = items.reduce(
+    (max, item) =>
+      item.product.deliveryFeePayer === "buyer"
+        ? Math.max(max, item.product.deliveryFee ?? 0)
+        : max,
+    0,
+  );
+  const total = subtotal + deliveryFee;
+
+  const handleClose = () => {
+    if (step === "receipt") {
+      setStep("bag");
+      setPlacedOrder(null);
+    }
+    setError(null);
+    closeCart();
+  };
+
+  const handlePlaceOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!buyerName.trim()) return setError("Please enter your full name.");
+    if (!buyerPhone.trim()) return setError("Please enter your phone or MoMo number.");
+    if (!deliveryAddress.trim()) return setError("Please enter a delivery address or city.");
+
+    const order: LocalOrder = {
+      id: `ORD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      items: items.map((item) => ({
+        productId: item.product.id,
+        title: item.product.title,
+        image: item.product.images[0] ?? null,
+        priceAmount: item.product.priceAmount,
+        currency: item.product.priceCurrency,
+        quantity: item.quantity,
+        note: item.note,
+      })),
+      subtotal,
+      deliveryFee,
+      total,
+      currency: primaryCurrency,
+      buyerName: buyerName.trim(),
+      buyerPhone: buyerPhone.trim(),
+      deliveryAddress: deliveryAddress.trim(),
+      paymentMethod,
+      status: items.some((i) => i.product.productType === "made_to_order")
+        ? "in_production"
+        : "confirmed",
+      createdAt: new Date().toISOString(),
+    };
+
+    saveLocalOrder(order);
+    clearCart();
+    setPlacedOrder(order);
+    setStep("receipt");
+    toast({
+      title: "Order confirmed",
+      description: `Order ${order.id} has been sent to the artisan.`,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <button
+        type="button"
+        aria-label="Close bag"
+        onClick={handleClose}
+        className="fixed inset-0 bg-foreground/30 backdrop-blur-[1px] transition-opacity"
+      />
+
+      <aside
+        role="dialog"
+        aria-label="Shopping bag"
+        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-surface shadow-lifted"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-border px-6 py-4">
+          <div className="flex items-center gap-2">
+            {step === "checkout" && (
+              <button
+                type="button"
+                onClick={() => setStep("bag")}
+                className="mr-1 rounded-md p-1 text-secondary hover:bg-surface-muted hover:text-foreground"
+                aria-label="Back to bag"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="size-4" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+            )}
+            <h2 className="heading text-xl text-foreground">
+              {step === "bag"
+                ? `Your bag (${count})`
+                : step === "checkout"
+                  ? "Simple checkout"
+                  : "Order confirmed"}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
+            className="flex size-9 items-center justify-center rounded-md text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="size-5" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          {step === "receipt" && placedOrder ? (
+            <div className="space-y-6 py-4">
+              <div className="rounded-xl border border-border bg-accent-soft p-5">
+                <p className="text-xs font-medium uppercase tracking-wide text-accent-strong">
+                  Receipt · {placedOrder.id}
+                </p>
+                <p className="heading mt-2 text-2xl text-foreground">
+                  Thank you, {placedOrder.buyerName}
+                </p>
+                <p className="mt-1.5 text-sm text-secondary">
+                  Payment is held safely in escrow until your handcraft reaches you.
+                </p>
+              </div>
+
+              <div className="space-y-3 border-t border-border pt-4 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-secondary">Deliver to</span>
+                  <span className="font-medium text-foreground">{placedOrder.deliveryAddress}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-secondary">Contact</span>
+                  <span className="font-medium text-foreground">{placedOrder.buyerPhone}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-secondary">Payment method</span>
+                  <span className="font-medium text-foreground">
+                    {placedOrder.paymentMethod === "momo" ? "Mobile Money (MoMo)" : "Card"}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-border pt-3 text-base font-semibold">
+                  <span className="text-foreground">Total</span>
+                  <span className="tabular-nums-price text-foreground">
+                    {formatPrice(placedOrder.total, placedOrder.currency)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-2">
+                <Link
+                  href="/dashboard"
+                  onClick={handleClose}
+                  className="btn btn-primary w-full"
+                >
+                  View my orders
+                </Link>
+                <Link
+                  href="/explore"
+                  onClick={handleClose}
+                  className="btn btn-secondary w-full"
+                >
+                  Continue browsing
+                </Link>
+              </div>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center py-12 text-center">
+              <div className="flex size-14 items-center justify-center rounded-full bg-surface-muted text-muted">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-6" aria-hidden="true">
+                  <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+                  <path d="M3 6h18" />
+                  <path d="M16 10a4 4 0 0 1-8 0" />
+                </svg>
+              </div>
+              <p className="mt-4 text-base font-medium text-foreground">Your bag is empty</p>
+              <p className="mt-1 max-w-xs text-sm text-secondary">
+                Discover hand-woven baskets, wood carvings, Imigongo art, and jewelry from local artisans.
+              </p>
+              <Link
+                href="/explore"
+                onClick={handleClose}
+                className="btn btn-primary mt-6"
+              >
+                Explore crafts
+              </Link>
+            </div>
+          ) : step === "bag" ? (
+            <ul className="divide-y divide-border">
+              {items.map((item) => (
+                <li key={item.product.id} className="flex gap-4 py-4 first:pt-0">
+                  <Link
+                    href={`/product/${item.product.id}`}
+                    onClick={handleClose}
+                    className="relative size-20 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-muted"
+                  >
+                    {item.product.images[0] ? (
+                      <Image
+                        src={mediaUrl(item.product.images[0])}
+                        alt={item.product.title}
+                        fill
+                        sizes="80px"
+                        className="object-cover"
+                      />
+                    ) : null}
+                  </Link>
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        href={`/product/${item.product.id}`}
+                        onClick={handleClose}
+                        className="line-clamp-2 text-sm font-medium text-foreground hover:underline"
+                      >
+                        {item.product.title}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => removeItem(item.product.id)}
+                        aria-label={`Remove ${item.product.title}`}
+                        className="text-xs text-muted hover:text-danger"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {item.product.productType === "made_to_order"
+                        ? `Made to order · ~${item.product.productionTimeDays || 7} days`
+                        : "Ready to ship"}
+                    </p>
+                    {item.note && (
+                      <p className="mt-1 text-xs italic text-secondary">
+                        Note: {item.note}
+                      </p>
+                    )}
+                    <div className="mt-3 flex items-center justify-between">
+                      <div className="inline-flex items-center rounded-lg border border-border bg-background">
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(item.product.id, item.quantity - 1)}
+                          aria-label="Decrease quantity"
+                          className="flex size-8 items-center justify-center text-secondary hover:text-foreground"
+                        >
+                          −
+                        </button>
+                        <span className="tabular-nums-price w-7 text-center text-xs font-medium text-foreground">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(item.product.id, item.quantity + 1)}
+                          aria-label="Increase quantity"
+                          className="flex size-8 items-center justify-center text-secondary hover:text-foreground"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <p className="tabular-nums-price text-sm font-semibold text-foreground">
+                        {formatPrice(
+                          item.product.priceAmount * item.quantity,
+                          item.product.priceCurrency,
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <form id="simple-checkout-form" onSubmit={handlePlaceOrder} className="space-y-4">
+              <div>
+                <label className="field-label" htmlFor="bag-name">
+                  Full name
+                </label>
+                <input
+                  id="bag-name"
+                  type="text"
+                  value={buyerName}
+                  onChange={(e) => setBuyerName(e.target.value)}
+                  placeholder="e.g. Diane Uwase"
+                  className="field w-full"
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="bag-phone">
+                  Phone / MoMo number
+                </label>
+                <input
+                  id="bag-phone"
+                  type="tel"
+                  value={buyerPhone}
+                  onChange={(e) => setBuyerPhone(e.target.value)}
+                  placeholder="e.g. 0788 123 456"
+                  className="field w-full"
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="bag-address">
+                  Delivery address
+                </label>
+                <input
+                  id="bag-address"
+                  type="text"
+                  value={deliveryAddress}
+                  onChange={(e) => setDeliveryAddress(e.target.value)}
+                  placeholder="e.g. Kimihurura, Kigali"
+                  className="field w-full"
+                  required
+                />
+              </div>
+
+              <div>
+                <span className="field-label">Payment method</span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      { id: "momo", label: "Mobile Money", sub: "MTN MoMo / Airtel" },
+                      { id: "card", label: "Card", sub: "Visa / Mastercard" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPaymentMethod(opt.id)}
+                      className={cn(
+                        "rounded-xl border p-3 text-left transition-colors",
+                        paymentMethod === opt.id
+                          ? "border-accent bg-accent-soft"
+                          : "border-border bg-background hover:border-foreground/30",
+                      )}
+                    >
+                      <span className="block text-sm font-medium text-foreground">{opt.label}</span>
+                      <span className="block text-xs text-muted">{opt.sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {error && <p className="text-sm text-danger">{error}</p>}
+            </form>
+          )}
+        </div>
+
+        {/* Footer */}
+        {items.length > 0 && step !== "receipt" && (
+          <div className="border-t border-border bg-background px-6 py-5">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-secondary">
+                <span>Subtotal</span>
+                <span className="tabular-nums-price">{formatPrice(subtotal, primaryCurrency)}</span>
+              </div>
+              <div className="flex justify-between text-secondary">
+                <span>Delivery</span>
+                <span className="tabular-nums-price">
+                  {deliveryFee > 0 ? formatPrice(deliveryFee, primaryCurrency) : "Free"}
+                </span>
+              </div>
+              <div className="flex justify-between border-t border-border pt-2.5 text-base font-semibold text-foreground">
+                <span>Total</span>
+                <span className="tabular-nums-price">{formatPrice(total, primaryCurrency)}</span>
+              </div>
+            </div>
+
+            {step === "bag" ? (
+              <button
+                type="button"
+                onClick={() => setStep("checkout")}
+                className="btn btn-primary mt-4 w-full"
+              >
+                Checkout
+              </button>
+            ) : (
+              <button
+                type="submit"
+                form="simple-checkout-form"
+                className="btn btn-primary mt-4 w-full"
+              >
+                Confirm order · {formatPrice(total, primaryCurrency)}
+              </button>
+            )}
+            <p className="mt-2.5 text-center text-xs text-muted">
+              Escrow protected — artisans are paid once your piece arrives.
+            </p>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}

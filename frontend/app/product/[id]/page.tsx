@@ -82,6 +82,9 @@ export async function generateMetadata({
       },
     };
   } catch {
+    if (id.startsWith("local-")) {
+      return { title: "Handcraft Listing | Handi", robots: { index: false } };
+    }
     // Unknown / removed listing: keep it out of the index.
     return { title: "Product not found", robots: { index: false } };
   }

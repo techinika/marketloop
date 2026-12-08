@@ -7,42 +7,23 @@ import { useParams, useRouter } from "next/navigation";
 import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { categoryToSlug } from "@/lib/categoryMeta";
 import { observeAuthState } from "@/lib/firebase";
 import {
   fetchMyBid,
   fetchBidSummary,
   fetchProduct,
   placeBid,
-  reserveProduct,
   withdrawBid,
 } from "@/lib/products";
-import type { Bid, BidSummary, ProductDetail as ProductDetailData, ProductStatus, ProductType } from "@/types";
+import type { Bid, BidSummary, ProductDetail as ProductDetailData } from "@/types";
 import { cn } from "@/lib/cn";
+import { useCart } from "@/components/CartContext";
 import { useToast } from "@/components/ui/Toast";
 import { ProductDetailSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RatingBadge } from "@/components/ui/Rating";
 import { RichText } from "@/components/ui/RichText";
-import { availabilityMeta } from "@/components/ExploreFeed";
-
-const STATUS_BADGE: Record<ProductStatus, { label: string; cls: string }> = {
-  active: { label: "Active", cls: "badge-success" },
-  reserved: { label: "Reserved", cls: "badge-warning" },
-  sold: { label: "Sold", cls: "badge-neutral" },
-  sold_out: { label: "Sold out", cls: "badge-neutral" },
-  removed: { label: "Removed", cls: "badge-neutral" },
-};
-
-export type ProductTypeBadge = {
-  kind: ProductType;
-  label: string;
-  cls: string;
-};
-
-const PRODUCT_TYPE_BADGE: Record<ProductType, ProductTypeBadge> = {
-  made_to_order: { kind: "made_to_order", label: "Made to order", cls: "badge-ochre" },
-  ready_to_ship: { kind: "ready_to_ship", label: "Ready to ship", cls: "badge-secondary" },
-};
 
 export function ProductDetail({
   initial = null,
@@ -53,6 +34,7 @@ export function ProductDetail({
   const params = useParams<{ id: string }>();
   const id = params.id;
   const router = useRouter();
+  const { addItem, openCart } = useCart();
   const { toast } = useToast();
   const hydrated = useRef(false);
 
@@ -61,6 +43,8 @@ export function ProductDetail({
   const [myBid, setMyBid] = useState<Bid | null>(null);
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [selectedImage, setSelectedImage] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+  const [customNote, setCustomNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState(
     initial?.bidSummary?.highestBid ? String(initial.bidSummary.highestBid) : "",
@@ -76,7 +60,6 @@ export function ProductDetail({
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
-      // Server already rendered this product — skip the duplicate fetch.
       if (!hydrated.current && initial?.productDetail) {
         hydrated.current = true;
         return;
@@ -97,9 +80,9 @@ export function ProductDetail({
       } catch (err) {
         if (cancelled) return;
         if (err instanceof Error && err.message.includes("404")) {
-          setError("Product not found.");
+          setError("Craft not found.");
         } else {
-          setError(err instanceof Error ? err.message : "Failed to load product");
+          setError(err instanceof Error ? err.message : "Failed to load craft");
         }
       }
     };
@@ -166,54 +149,16 @@ export function ProductDetail({
     }
   };
 
-  const handleBuyNow = async () => {
-    if (!data) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (data.product.productType === "ready_to_ship") {
-        // RTS: bought directly at checkout without a reservation.
-        const totalAmount =
-          data.product.priceAmount + (data.product.deliveryFee ?? 0);
-        router.push(
-          `/checkout/${data.product.id}?amount=${encodeURIComponent(
-            totalAmount,
-          )}&currency=${encodeURIComponent(data.product.priceCurrency)}`,
-        );
-        toast({
-          title: "Proceeding to checkout",
-          description: "Pay the full amount to complete your purchase.",
-        });
-      } else {
-        // MTO: reserve the item for 15 minutes while the buyer pays the deposit.
-        const { product, checkout } = await reserveProduct(data.product.id);
-        setData((prev) => (prev ? { ...prev, product } : prev));
-        toast({
-          title: "Reserved for you",
-          description: "The item is held for 15 minutes while you pay.",
-        });
-        router.push(
-          `/checkout/${checkout.productId}?amount=${encodeURIComponent(
-            checkout.amount,
-          )}&currency=${encodeURIComponent(checkout.currency)}`,
-        );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reserve product");
-      setBusy(false);
-    }
-  };
-
   if (error && !data) {
     return (
       <div className="container-page py-16">
         <EmptyState
           icon="search"
-          title="Product not found"
+          title="Craft not found"
           description={error}
         >
           <Link href="/explore" className="btn btn-secondary">
-            Back to Explore
+            Back to Discover
           </Link>
         </EmptyState>
       </div>
@@ -227,49 +172,95 @@ export function ProductDetail({
   const { product, artisan } = data;
   const image = product.images[selectedImage];
   const isOwn = user !== null && product.artisanId === user.uid;
+  const isRts = product.productType === "ready_to_ship";
+  const maxStock =
+    isRts && typeof product.quantityAvailable === "number" && product.quantityAvailable > 0
+      ? product.quantityAvailable
+      : 99;
+  const isSoldOut = isRts && product.quantityAvailable === 0;
+  const isMtoPaused = product.productType === "made_to_order" && product.acceptingOrders === false;
   const isBuyable =
-    product.status === "active" && !product.isBiddingEnabled && !isOwn && product.productType !== "made_to_order";
+    product.status === "active" &&
+    !product.isBiddingEnabled &&
+    !isOwn &&
+    !isSoldOut &&
+    !isMtoPaused;
   const isBiddable = product.status === "active" && product.isBiddingEnabled && !isOwn;
   const reservedByMe =
     product.status === "reserved" && user !== null && product.reservedBy === user.uid;
-  const statusMeta = STATUS_BADGE[product.status];
-  const avail = availabilityMeta(product);
+
+  const availabilityLabel = isSoldOut
+    ? "Sold out"
+    : isMtoPaused
+      ? "Currently booked"
+      : product.productType === "made_to_order"
+        ? `Made to order · ~${product.productionTimeDays || 7} days`
+        : typeof product.quantityAvailable === "number" && product.quantityAvailable > 0
+          ? `Ready to ship · ${product.quantityAvailable} available`
+          : "Ready to ship";
+
+  const handleAddToBag = () => {
+    addItem(product, quantity, customNote.trim() || undefined);
+    toast({
+      title: "Added to bag",
+      description: `${quantity} × ${product.title}`,
+    });
+  };
+
+  const handleBuyNow = () => {
+    addItem(product, quantity, customNote.trim() || undefined);
+    openCart();
+  };
 
   return (
     <div className="container-page py-8 sm:py-12">
-      <div className="grid gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
-        {/* Gallery — the dominant element above the fold */}
+      {!initial && (
+        <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
+          <Link href="/explore" className="hover:text-foreground">
+            Discover
+          </Link>
+          <span aria-hidden>/</span>
+          <Link href={`/c/${categoryToSlug(product.category)}`} className="hover:text-foreground">
+            {product.category}
+          </Link>
+        </nav>
+      )}
+
+      <div className="grid gap-10 lg:grid-cols-[1.15fr_0.95fr] lg:items-start lg:gap-14">
+        {/* Gallery */}
         <div className="fade-in-up">
-          <div className="relative aspect-square w-full overflow-hidden img-warm">
+          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-border bg-surface-muted">
             {image ? (
               <Image
                 src={mediaUrl(image)}
                 alt={product.title}
                 fill
-                sizes="(max-width: 1024px) 100vw, 50vw"
+                sizes="(max-width: 1024px) 100vw, 55vw"
                 priority
                 className="object-cover"
               />
             ) : (
-              <div className="flex size-full items-center justify-center text-secondary">
+              <div className="flex size-full items-center justify-center text-sm text-muted">
                 No image
               </div>
             )}
           </div>
           {product.images.length > 1 && (
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+            <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
               {product.images.map((key, index) => (
                 <button
-                  key={key}
+                  key={`${key}-${index}`}
                   type="button"
                   onClick={() => setSelectedImage(index)}
                   aria-label={`View image ${index + 1}`}
                   className={cn(
-                    "relative shrink-0 overflow-hidden rounded-card border-2 transition-colors",
-                    index === selectedImage ? "border-accent" : "border-border opacity-70 hover:opacity-100",
+                    "relative size-16 shrink-0 overflow-hidden rounded-lg border-2 transition-opacity",
+                    index === selectedImage
+                      ? "border-accent opacity-100"
+                      : "border-border opacity-70 hover:opacity-100",
                   )}
                 >
-                  <Image src={mediaUrl(key)} alt="" width={64} height={64} className="size-16 object-cover" />
+                  <Image src={mediaUrl(key)} alt="" fill sizes="64px" className="object-cover" />
                 </button>
               ))}
             </div>
@@ -278,80 +269,130 @@ export function ProductDetail({
             <video
               src={mediaUrl(product.videoUrl)}
               controls
-              className="mt-3 w-full rounded-card border border-border bg-surface"
+              className="mt-4 w-full rounded-xl border border-border bg-surface"
             />
           )}
         </div>
 
-        {/* Details */}
-        <div className="flex flex-col gap-5">
+        {/* Sticky Purchase & Details Panel */}
+        <div className="flex flex-col gap-6 lg:sticky lg:top-24">
           <div>
-            <div className="flex flex-wrap gap-2">
-              {product.status !== "active" && (
-                <span className={cn("badge", statusMeta.cls)}>{statusMeta.label}</span>
-              )}
-              {avail && <span className={cn("badge", avail.cls)}>{avail.label}</span>}
-              {product.isBiddingEnabled && <span className="badge badge-info">Bidding</span>}
-              {product.isNegotiable && <span className="badge badge-neutral">Negotiable</span>}
-              {product.isCustomizable && <span className="badge badge-accent">Customizable</span>}
-              {product.allowsReferenceUpload && <span className="badge badge-neutral">Reference welcome</span>}
-              <span className="badge badge-neutral">{product.category}</span>
-            </div>
-            <h1 className="heading mt-3 text-2xl text-foreground sm:text-3xl">
+            <p className="text-xs font-medium tracking-wide text-muted">
+              {product.category}
+              {product.region ? ` · ${product.region}` : ""}
+              {` · ${availabilityLabel}`}
+            </p>
+            <h1 className="heading mt-2 text-2xl text-foreground sm:text-3xl">
               {product.title}
             </h1>
-            <div className="mt-2 flex items-baseline gap-3">
-              <p className="text-3xl font-semibold tracking-tight text-foreground">
+            <div className="mt-3 flex flex-wrap items-baseline gap-3">
+              <p className="tabular-nums-price text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                 {formatPrice(product.priceAmount, product.priceCurrency)}
               </p>
-              <p className="text-sm text-muted">asking price</p>
-              {product.productType && (
-                <span className={cn("badge", PRODUCT_TYPE_BADGE[product.productType].cls)}>
-                  {PRODUCT_TYPE_BADGE[product.productType].label}
-                </span>
-              )}
+              <span className="text-xs text-muted">
+                {product.deliveryFee > 0 && product.deliveryFeePayer === "buyer"
+                  ? `+ ${formatPrice(product.deliveryFee, product.priceCurrency)} delivery`
+                  : "Free delivery"}
+              </span>
             </div>
-            {product.productionTimeDays > 0 && (
-              <p className="mt-2 text-xs text-muted">
-                Made to order · ~{product.productionTimeDays} days
-              </p>
-            )}
-            {product.conditionNote && (
-              <p className="mt-2 text-sm leading-6 text-secondary">{product.conditionNote}</p>
-            )}
           </div>
 
-          {/* Action panel */}
-          <div className="card p-5">
+          {/* Primary Purchase / Bag Card */}
+          <div className="card p-6">
             {isOwn ? (
               <div className="flex flex-col gap-3">
-                <p className="text-sm text-secondary">This is your listing.</p>
-                <Link
-                  href={`/sell/my-listings/${product.id}/bids`}
-                  className="btn btn-primary w-full"
-                >
-                  Manage offers
-                </Link>
+                <p className="text-sm text-secondary">This is your craft listing.</p>
+                <div className="flex flex-wrap gap-2.5">
+                  <Link href="/sell/my-listings" className="btn btn-primary flex-1">
+                    Manage listing
+                  </Link>
+                  {product.isBiddingEnabled && (
+                    <Link
+                      href={`/sell/my-listings/${product.id}/bids`}
+                      className="btn btn-secondary flex-1"
+                    >
+                      View offers
+                    </Link>
+                  )}
+                </div>
               </div>
             ) : reservedByMe ? (
-              <Link
-                href={`/checkout/${product.id}?amount=${encodeURIComponent(product.reservedAmount ?? product.priceAmount)}&currency=${encodeURIComponent(product.reservedCurrency ?? product.priceCurrency)}`}
+              <button
+                type="button"
+                onClick={() =>
+                  router.push(
+                    `/checkout/${product.id}?amount=${encodeURIComponent(
+                      product.reservedAmount ?? product.priceAmount,
+                    )}&currency=${encodeURIComponent(
+                      product.reservedCurrency ?? product.priceCurrency,
+                    )}`,
+                  )
+                }
                 className="btn btn-primary w-full"
               >
                 Continue to checkout
-              </Link>
+              </button>
             ) : isBuyable ? (
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={handleBuyNow}
-                  disabled={busy}
-                  className="btn btn-primary w-full"
-                >
-                  {busy ? "Reserving..." : "Buy now"}
-                </button>
-                <p className="text-xs text-muted">
-                  Reserves the item for you for 15 minutes while you pay.
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-medium text-foreground">Quantity</span>
+                  <div className="inline-flex items-center rounded-lg border border-border bg-background">
+                    <button
+                      type="button"
+                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                      aria-label="Decrease quantity"
+                      className="flex size-9 items-center justify-center text-secondary hover:text-foreground"
+                    >
+                      −
+                    </button>
+                    <span className="tabular-nums-price w-9 text-center text-sm font-medium text-foreground">
+                      {quantity}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuantity((q) => Math.min(maxStock, q + 1))}
+                      aria-label="Increase quantity"
+                      className="flex size-9 items-center justify-center text-secondary hover:text-foreground"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {(product.productType === "made_to_order" || product.isCustomizable) && (
+                  <div>
+                    <label className="field-label" htmlFor="craft-note">
+                      Custom note for the artisan (optional)
+                    </label>
+                    <input
+                      id="craft-note"
+                      type="text"
+                      value={customNote}
+                      onChange={(e) => setCustomNote(e.target.value)}
+                      placeholder="Preferred colors, size, or initials..."
+                      className="field w-full"
+                    />
+                  </div>
+                )}
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={handleAddToBag}
+                    className="btn btn-primary w-full"
+                  >
+                    Add to bag
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBuyNow}
+                    className="btn btn-secondary w-full"
+                  >
+                    Buy now
+                  </button>
+                </div>
+                <p className="text-center text-xs text-muted">
+                  Escrow protected — the artisan is paid after your piece arrives.
                 </p>
               </div>
             ) : isBiddable ? (
@@ -362,18 +403,11 @@ export function ProductDetail({
                   </p>
                   <div className="text-right">
                     {summary && summary.bidCount > 0 ? (
-                      <p className="text-lg font-semibold text-accent-strong">
+                      <p className="tabular-nums-price text-lg font-semibold text-accent-strong">
                         {formatPrice(summary.highestBid ?? 0, summary.currency)}
                       </p>
                     ) : (
-                      <p className="text-sm text-muted">
-                        Be the first to make an offer
-                      </p>
-                    )}
-                    {summary && summary.bidCount > 0 && (
-                      <p className="text-xs text-muted">
-                        {summary.bidCount} offer{summary.bidCount === 1 ? "" : "s"}
-                      </p>
+                      <p className="text-sm text-muted">Make the first offer</p>
                     )}
                   </div>
                 </div>
@@ -406,7 +440,7 @@ export function ProductDetail({
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-sm text-secondary">
                           Your current offer:{" "}
-                          <span className="font-semibold text-foreground">
+                          <span className="tabular-nums-price font-semibold text-foreground">
                             {formatPrice(myBid.amount, myBid.currency)}
                           </span>
                         </p>
@@ -422,76 +456,77 @@ export function ProductDetail({
                     )}
                   </div>
                 ) : (
-                  <Link href="/" className="btn btn-secondary w-full">
-                    Sign in to make an offer
+                  <Link href="/explore" className="btn btn-secondary w-full">
+                    Sign in from menu to make an offer
                   </Link>
                 )}
               </div>
             ) : (
-              <p className="text-sm text-secondary">This item is no longer available.</p>
+              <p className="text-sm text-secondary">
+                {isSoldOut
+                  ? "This craft is currently sold out."
+                  : isMtoPaused
+                    ? "This artisan is currently fully booked for new commissions."
+                    : "This item is no longer available."}
+              </p>
             )}
 
             {error && <p className="mt-3 text-sm text-danger">{error}</p>}
           </div>
 
-          <section className="card p-5">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-              Description
+          {/* Description */}
+          <section className="border-t border-border pt-5">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              About this craft
             </h2>
-            <RichText html={product.description} className="mt-2 text-sm leading-6 text-secondary" />
+            <RichText html={product.description} className="mt-2.5 text-sm leading-6 text-secondary" />
+            {(product.materials?.length || product.conditionNote) && (
+              <dl className="mt-4 space-y-1.5 text-xs text-muted">
+                {product.materials && product.materials.length > 0 && (
+                  <div className="flex gap-2">
+                    <dt className="font-medium text-foreground">Materials:</dt>
+                    <dd>{product.materials.join(", ")}</dd>
+                  </div>
+                )}
+                {product.conditionNote && (
+                  <div className="flex gap-2">
+                    <dt className="font-medium text-foreground">Craft note:</dt>
+                    <dd>{product.conditionNote}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
           </section>
 
-          <section className="card p-5">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-              Delivery
-            </h2>
-            <p className="mt-2 text-sm text-secondary">
-              {product.deliveryFee > 0 ? (
-                <>
-                  {formatPrice(product.deliveryFee, product.priceCurrency)} —{" "}
-                  {product.deliveryFeePayer === "artisan"
-                    ? "paid by the artisan"
-                    : "paid by the customer"}
-                </>
-              ) : (
-                "Free delivery"
-              )}
-            </p>
-          </section>
-
+          {/* Artisan Card */}
           <Link
             href={`/artisan/${artisan.uid}`}
-            className="card-interactive flex items-center gap-3 p-5"
+            className="card-interactive flex items-center gap-3.5 p-4"
           >
             {artisan.photoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={artisan.photoUrl}
                 alt=""
-                className="size-11 rounded-full border border-border"
+                referrerPolicy="no-referrer"
+                className="size-11 rounded-full border border-border object-cover"
               />
             ) : (
-              <div className="size-11 rounded-full bg-accent-soft" />
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent-strong">
+                {artisan.name.slice(0, 1).toUpperCase()}
+              </div>
             )}
-            <div>
-              <p className="text-sm font-medium text-foreground">{artisan.name}</p>
-              <RatingBadge avgRating={artisan.avgRating} ratingCount={artisan.ratingCount} className="mt-1" />
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <p className="text-xs text-muted">Artisan</p>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-foreground">{artisan.name}</p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <RatingBadge avgRating={artisan.avgRating} ratingCount={artisan.ratingCount} />
                 {artisan.verificationStatus === "verified" && (
-                  <span className="badge badge-success" title="Identity document approved">
-                    Verified
-                  </span>
-                )}
-                {artisan.phoneVerified && (
-                  <span className="badge badge-neutral" title="Phone number confirmed by OTP">
-                    Phone verified
-                  </span>
+                  <span>· Verified artisan</span>
                 )}
               </div>
             </div>
-            <span className="ml-auto self-center text-sm font-medium text-accent">
-              View shop
+            <span className="shrink-0 text-sm font-medium text-accent">
+              Visit studio →
             </span>
           </Link>
         </div>

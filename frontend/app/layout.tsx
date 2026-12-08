@@ -1,16 +1,18 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { Fraunces, Geist_Mono, Work_Sans } from "next/font/google";
+import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { JsonLd } from "@/components/JsonLd";
 import { ToastProvider } from "@/components/ui/Toast";
+import { CartProvider } from "@/components/CartContext";
+import { CartDrawer } from "@/components/CartDrawer";
 import { siteUrl } from "@/lib/env";
 import { organizationSchema } from "@/lib/seo";
 import "@/styles/globals.css";
 
-const workSans = Work_Sans({
-  variable: "--font-work-sans",
+const plusJakarta = Plus_Jakarta_Sans({
+  variable: "--font-plus-jakarta",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
 });
@@ -21,19 +23,19 @@ const fraunces = Fraunces({
   axes: ["opsz", "SOFT", "WONK"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Handi — Handmade Rwandan craft, made to order and ready to ship",
+    default: "Handi — African Handcrafts, Straight From the Maker",
     template: "%s — Handi",
   },
   description:
-    "Handi is the marketplace for Rwandan handicraft and made-to-order art. Discover baskets, Imigongo panels, wood carvings and more — commissioned directly from the artisan who makes them, with every payment held safely in escrow.",
+    "Discover authentic African handcrafts — woven baskets, Imigongo panels, wood carvings, beadwork and textiles. Simple to buy, simple to sell, protected by escrow.",
   robots: {
     index: true,
     follow: true,
@@ -41,9 +43,9 @@ export const metadata: Metadata = {
   },
   openGraph: {
     siteName: "Handi",
-    title: "Handi — Handmade Rwandan craft, made for you",
+    title: "Handi — African Handcrafts, Straight From the Maker",
     description:
-      "Discover baskets, Imigongo art, wood carvings and more from Rwandan artisans. Pay securely with escrow, MoMo or card.",
+      "Discover baskets, Imigongo art, wood carvings and more from African artisans.",
     type: "website",
     url: "/",
     locale: "en_RW",
@@ -52,15 +54,15 @@ export const metadata: Metadata = {
         url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: "Handi — Handmade Rwandan craft, made for you",
+        alt: "Handi — African Handcrafts",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Handi — Handmade Rwandan craft, made for you",
+    title: "Handi — African Handcrafts, Straight From the Maker",
     description:
-      "Discover textiles, baskets and art — made to order and ready to ship, directly from Rwandan artisans.",
+      "Discover textiles, baskets, carvings and art — straight from the artisan.",
     images: ["/twitter-image"],
   },
 };
@@ -69,21 +71,24 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   colorScheme: "light",
-  themeColor: "#FBF8F3",
+  themeColor: "#FAF8F5",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en-RW"
-      className={`${workSans.variable} ${fraunces.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${plusJakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col">
         <JsonLd data={organizationSchema()} />
         <ToastProvider>
-          <SiteHeader />
-          <main className="flex flex-1 flex-col">{children}</main>
-          <SiteFooter />
+          <CartProvider>
+            <SiteHeader />
+            <main className="flex flex-1 flex-col">{children}</main>
+            <SiteFooter />
+            <CartDrawer />
+          </CartProvider>
         </ToastProvider>
       </body>
     </html>

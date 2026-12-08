@@ -1,66 +1,59 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
- * Handi design tokens — single source of truth.
- * Warm craft palette: cream paper background, terracotta primary accent, and a
- * secondary forest-green/ochre pairing so status badges stay legible without
- * competing with action buttons. Three text tiers:
- *   foreground (#2B2320) = headings / primary (warm near-black)
- *   secondary  (#6B5F57) = body / supporting copy (warm gray)
- *   muted      (#A99C8F) = meta / tertiary (lighter warm gray)
+ * Handi design tokens — calm gallery palette for African handcrafts.
+ * 60% soft alabaster canvas (#FAF8F5), 30% crisp gallery surfaces (#FFFFFF / #F2EFE9),
+ * 10% deep botanical forest accent (#1F4E3D) + warm bronze highlight (#9A6324).
  * ------------------------------------------------------------------------- */
 @theme {
   /* Surfaces */
-  --color-background: #fbf8f3;
-  --color-surface: #fffdfa;
-  --color-surface-muted: #f3ede4;
+  --color-background: #faf8f5;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f2efe9;
 
-  /* Text tiers */
-  --color-foreground: #2b2320;
-  --color-secondary: #6b5f57;
-  --color-muted: #a99c8f;
+  /* Text tiers (WCAG AA compliant) */
+  --color-foreground: #1c1917;
+  --color-secondary: #57534e;
+  --color-muted: #78716c;
 
-  /* Borders (soft warm beige) */
-  --color-border: #e8dfd3;
+  /* Borders */
+  --color-border: #e7e2da;
 
-  /* Primary accent (terracotta) — action buttons, active states, links */
-  --color-accent: #c1622d;
-  --color-accent-strong: #a5511f;
-  --color-accent-soft: #fae9dc;
+  /* Primary accent (deep botanical forest) */
+  --color-accent: #1f4e3d;
+  --color-accent-strong: #163a2d;
+  --color-accent-soft: #ebf2ef;
 
-  /* Secondary accent (forest green + ochre) — sparing badges/highlights */
-  --color-accent-secondary: #6b7f4f;
-  --color-accent-secondary-soft: #eef1e4;
-  --color-ochre: #b8862b;
-  --color-ochre-soft: #f8f0dc;
+  /* Secondary accent (sage + warm bronze) */
+  --color-accent-secondary: #4a6b53;
+  --color-accent-secondary-soft: #edf3ee;
+  --color-ochre: #9a6324;
+  --color-ochre-soft: #f8f2e7;
 
-  /* Semantic status tones (soft backgrounds, never saturated) */
-  --color-success: #5c6b38;
-  --color-success-soft: #eef0e4;
-  --color-warning: #b8862b;
-  --color-warning-soft: #f7efdd;
-  --color-danger: #c2410c;
-  --color-danger-soft: #fae8dd;
-  --color-info: #5f7a87;
-  --color-info-soft: #e9f0f2;
+  /* Semantic status tones */
+  --color-success: #2e5e3e;
+  --color-success-soft: #eaf2ec;
+  --color-warning: #9a6324;
+  --color-warning-soft: #f8f2e7;
+  --color-danger: #b4432c;
+  --color-danger-soft: #fbeee9;
+  --color-info: #446478;
+  --color-info-soft: #ebf1f5;
 
   /* Type */
-  --font-sans: var(--font-work-sans);
+  --font-sans: var(--font-plus-jakarta);
   --font-serif: var(--font-fraunces);
-  --font-mono: var(--font-geist-mono);
+  --font-mono: var(--font-jetbrains-mono);
 
   /* Radius */
-  --radius-card: 1rem; /* rounded-2xl */
-  --radius-input: 0.75rem; /* rounded-xl */
+  --radius-card: 0.875rem;
+  --radius-input: 0.625rem;
 
-  /* Shadows: soft by default, lifted only on hover */
-  --shadow-soft: 0 1px 2px rgb(60 45 32 / 0.05), 0 4px 12px rgb(60 45 32 / 0.06);
-  --shadow-lifted: 0 2px 4px rgb(60 45 32 / 0.06), 0 12px 24px rgb(60 45 32 / 0.1);
+  /* Shadows: subtle single-level elevation */
+  --shadow-soft: 0 1px 2px rgb(28 25 23 / 0.04), 0 2px 8px rgb(28 25 23 / 0.03);
+  --shadow-lifted: 0 4px 12px rgb(28 25 23 / 0.06), 0 12px 28px rgb(28 25 23 / 0.06);
 }
 
-/* ---------------------------------------------------------------------------
- * Keyframes (animations used by utilities below)
- * ------------------------------------------------------------------------- */
 @keyframes skeleton-shimmer {
   from {
     background-position: 100% 50%;
@@ -73,29 +66,29 @@
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.98);
+    transform: translateY(-6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes toast-out {
   from {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
   to {
     opacity: 0;
-    transform: translateY(-8px) scale(0.98);
+    transform: translateY(-6px);
   }
 }
 
 @keyframes fade-in-up {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -106,12 +99,10 @@
 /* ---------------------------------------------------------------------------
  * Layout
  * ------------------------------------------------------------------------- */
-
-/* Standard page container: max-w-6xl, centered, consistent gutters. */
 @utility container-page {
   margin-inline: auto;
   width: 100%;
-  max-width: 72rem;
+  max-width: 74rem;
   padding-inline: 1rem;
   @media (min-width: 640px) {
     padding-inline: 1.5rem;
@@ -119,66 +110,67 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Cards
+ * Typography & Cards
  * ------------------------------------------------------------------------- */
-
-/* Serif display heading — Fraunces for craft/heritage warmth. */
 @utility heading {
   font-family: var(--font-serif);
-  font-weight: 550;
-  letter-spacing: -0.015em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
-/* Photographic image treatment: match card radius, 1px warm border, no shadow. */
+@utility tabular-nums-price {
+  font-variant-numeric: tabular-nums;
+}
+
 @utility img-warm {
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in srgb, var(--color-border) 80%, var(--color-accent) 20%);
+  border: 1px solid var(--color-border);
 }
 
-/* Static content card — 1px border, soft shadow, generous padding handled by caller. */
 @utility card {
   border-radius: var(--radius-card);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  box-shadow: var(--shadow-soft);
 }
 
-/* Interactive card — hover lifts + scales slightly (150ms, never bouncy). */
 @utility card-interactive {
   border-radius: var(--radius-card);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  box-shadow: var(--shadow-soft);
   transition:
-    box-shadow 150ms ease,
-    transform 150ms ease,
-    border-color 150ms ease;
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease;
 
   &:hover {
+    border-color: #d6cfc4;
     box-shadow: var(--shadow-lifted);
-    transform: scale(1.01);
+    transform: translateY(-2px);
   }
 
   &:active {
-    transform: scale(1);
+    transform: translateY(0);
   }
 }
 
 /* ---------------------------------------------------------------------------
- * Buttons — one consistent height (h-10), radius, and padding everywhere.
+ * Buttons — calm, single-line controls with accessible touch targets
  * ------------------------------------------------------------------------- */
 @utility btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  height: 2.5rem;
-  padding-inline: 1.25rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 1.25rem;
   border-radius: var(--radius-input);
   font-size: 0.875rem;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
   transition:
     background-color 150ms ease,
     border-color 150ms ease,
@@ -186,19 +178,24 @@
     opacity 150ms ease,
     transform 150ms ease;
 
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
   &:disabled {
     opacity: 0.5;
     pointer-events: none;
   }
 
   &:active {
-    transform: scale(0.98);
+    transform: scale(0.985);
   }
 }
 
 @utility btn-primary {
   background: var(--color-accent);
-  color: #fff;
+  color: #ffffff;
 
   &:hover {
     background: var(--color-accent-strong);
@@ -212,6 +209,7 @@
 
   &:hover {
     background: var(--color-surface-muted);
+    border-color: #d6cfc4;
   }
 }
 
@@ -236,22 +234,22 @@
 
 @utility btn-danger {
   background: var(--color-danger);
-  color: #fff;
+  color: #ffffff;
 
   &:hover {
-    background: color-mix(in srgb, var(--color-danger) 85%, #000);
+    background: color-mix(in srgb, var(--color-danger) 88%, #000);
   }
 }
 
 /* ---------------------------------------------------------------------------
- * Forms — shared field base + labels. Focus uses an accent ring, not browser blue.
+ * Forms
  * ------------------------------------------------------------------------- */
 @utility field {
   border-radius: var(--radius-input);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  padding: 0.625rem 1rem;
-  font-size: 0.875rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.9375rem;
   color: var(--color-foreground);
   outline: none;
   transition:
@@ -264,7 +262,7 @@
 
   &:focus {
     border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 14%, transparent);
   }
 }
 
@@ -277,20 +275,17 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Badges — small pills with soft semantic tints (never harsh/saturated).
- * Handi status language: positive availability uses the forest secondary tone,
- * muted states ("Fully booked", "Sold out") use warm gray so the terracotta
- * action buttons stay visually dominant.
+ * Badges (used sparingly for genuine order/account states only)
  * ------------------------------------------------------------------------- */
 @utility badge {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  border-radius: 9999px;
-  padding: 0.125rem 0.625rem;
+  border-radius: 0.375rem;
+  padding: 0.1875rem 0.5rem;
   font-size: 0.75rem;
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -335,13 +330,12 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Loading skeletons — shimmer blocks that mirror the content they replace.
- * Warm beige shimmer instead of the old cold gray.
+ * Loading skeletons
  * ------------------------------------------------------------------------- */
 @utility skeleton {
   border-radius: 0.5rem;
   background:
-    linear-gradient(90deg, #f3ede4 25%, #e9e0d3 37%, #f3ede4 63%);
+    linear-gradient(90deg, #f2efe9 25%, #e7e2da 37%, #f2efe9 63%);
   background-size: 400% 100%;
   animation: skeleton-shimmer 1.4s ease infinite;
 }
@@ -369,6 +363,8 @@ body {
   color: var(--color-foreground);
   font-family: var(--font-sans);
   font-weight: 400;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
 }
 
 h1,
@@ -378,11 +374,22 @@ h4,
 h5,
 h6 {
   font-family: var(--font-serif);
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* ---------------------------------------------------------------------------

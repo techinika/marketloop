@@ -9,11 +9,11 @@ export function Skeleton({ className }: { className?: string }) {
 export function ProductCardSkeleton() {
   return (
     <div className="card overflow-hidden">
-      <Skeleton className="aspect-square w-full rounded-none" />
+      <Skeleton className="aspect-[4/3] w-full rounded-none" />
       <div className="space-y-2.5 p-4">
+        <Skeleton className="h-3 w-1/2" />
         <Skeleton className="h-4 w-3/4" />
         <Skeleton className="h-5 w-1/3" />
-        <Skeleton className="h-3 w-1/2" />
       </div>
     </div>
   );
@@ -66,7 +66,7 @@ export function ProductDetailSkeleton() {
   return (
     <div className="container-page grid gap-8 py-8 lg:grid-cols-2">
       <div className="space-y-3">
-        <Skeleton className="aspect-square w-full rounded-card" />
+        <Skeleton className="aspect-[4/3] w-full rounded-2xl" />
         <div className="flex gap-2">
           <Skeleton className="size-16 rounded-card" />
           <Skeleton className="size-16 rounded-card" />

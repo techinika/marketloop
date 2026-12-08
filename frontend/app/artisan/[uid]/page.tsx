@@ -28,8 +28,28 @@ function initials(name: string): string {
     .join("");
 }
 
-/** Fetch the storefront, falling back to demo data only when the API is empty. */
 async function loadStorefront(uid: string): Promise<ArtisanProfile | null> {
+  if (uid === "local-studio") {
+    return {
+      artisan: {
+        uid: "local-studio",
+        name: "Your Craft Studio",
+        photoUrl: null,
+        storeName: "Your Craft Studio",
+        storeBio: "Handmade African craft pieces shared directly from your studio.",
+        storeRegion: "Kigali",
+        specialties: [],
+        avgRating: 5.0,
+        ratingCount: 1,
+        isVerifiedSeller: true,
+        joinedAt: new Date("2026-01-01T00:00:00.000Z").toISOString(),
+      },
+      products: [],
+      page: 1,
+      pageSize: 0,
+      hasMore: false,
+    };
+  }
   try {
     return await fetchArtisanProfile(uid);
   } catch {

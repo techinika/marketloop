@@ -18,7 +18,6 @@ import {
 } from "@/lib/exploreFilters";
 import {
   CATEGORIES,
-  type Currency,
   type FeedSortBy,
   type Product,
   type ProductFeed,
@@ -26,15 +25,24 @@ import {
 } from "@/types";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ProductCardSkeleton } from "@/components/ui/Skeleton";
+import { useCart } from "@/components/CartContext";
+import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/cn";
 
-const selectClass = "field h-10 rounded-full px-4";
+const QUICK_CATEGORIES = [
+  "",
+  "Agaseke Baskets",
+  "Imigongo Art",
+  "Wood Carving",
+  "Jewelry & Beadwork",
+  "Textiles & Batik",
+  "Pottery",
+];
 
 export function ExploreFeed({
   initialData = null,
   initialFilters = null,
 }: {
-  /** Server-rendered page-1 feed; skipped on mount when it matches the URL. */
   initialData?: ProductFeed | null;
   initialFilters?: ExploreFilters | null;
 }) {
@@ -52,7 +60,6 @@ export function ExploreFeed({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Debounce the search box so we don't fire a request per keystroke.
   const [searchInput, setSearchInput] = useState(filters.search);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -60,7 +67,7 @@ export function ExploreFeed({
         const next = { ...prev, search: searchInput.trim() };
         return filtersEqual(prev, next) ? prev : next;
       });
-    }, 350);
+    }, 300);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
@@ -68,7 +75,6 @@ export function ExploreFeed({
     setFilters((prev) => ({ ...prev, [key]: value }));
   };
 
-  // Keep the URL in sync so filters are shareable/bookmarkable.
   useEffect(() => {
     const params = paramsFromFilters(filters);
     const qs = params.toString();
@@ -78,7 +84,6 @@ export function ExploreFeed({
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
-      // Server already rendered this exact page — skip the duplicate fetch.
       if (
         !hydrated.current &&
         initialData &&
@@ -109,7 +114,7 @@ export function ExploreFeed({
         setHasMore(feed.hasMore);
       } catch (err) {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load products");
+        setError(err instanceof Error ? err.message : "Failed to load pieces");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -141,7 +146,7 @@ export function ExploreFeed({
       setPage(feed.page);
       setHasMore(feed.hasMore);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load more products");
+      setError(err instanceof Error ? err.message : "Failed to load more pieces");
     } finally {
       setLoadingMore(false);
     }
@@ -155,17 +160,21 @@ export function ExploreFeed({
   const activeCount =
     (filters.search !== "" ? 1 : 0) +
     (filters.category !== "" ? 1 : 0) +
-    (filters.currency !== "" ? 1 : 0) +
-    (filters.biddingOnly ? 1 : 0) +
-    (filters.priceMin !== "" || filters.priceMax !== "" ? 1 : 0);
+    (filters.productType !== "" ? 1 : 0);
 
   return (
-    <div className="container-page py-8 sm:py-12">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="heading mr-auto text-2xl text-foreground sm:text-3xl">
-          Discover handmade treasures
-        </h1>
-        <div className="relative">
+    <div className="container-page py-10 sm:py-14">
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="heading text-3xl text-foreground sm:text-4xl">
+            Discover handcrafts
+          </h1>
+          <p className="mt-1.5 text-sm text-secondary">
+            Handmade pieces ready to ship or crafted to order by African artisans.
+          </p>
+        </div>
+
+        <div className="relative w-full sm:w-72">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -173,7 +182,7 @@ export function ExploreFeed({
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted"
+            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted"
             aria-hidden="true"
           >
             <circle cx="11" cy="11" r="7" />
@@ -183,94 +192,102 @@ export function ExploreFeed({
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search pieces..."
+            placeholder="Search baskets, carvings, art..."
             aria-label="Search pieces"
-            className="field h-10 w-56 rounded-full pl-10 sm:w-64"
+            className="field h-10 w-full pl-10"
           />
         </div>
-        <select
-          value={filters.category}
-          onChange={(e) => set("category", e.target.value)}
-          className={selectClass}
-        >
-          <option value="">All categories</option>
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <select
-          value={filters.currency}
-          onChange={(e) => set("currency", e.target.value as Currency | "")}
-          className={selectClass}
-        >
-          <option value="">All currencies</option>
-          <option value="RWF">RWF</option>
-          <option value="USD">USD</option>
-        </select>
-        <select
-          value={filters.sortBy}
-          onChange={(e) => set("sortBy", e.target.value as FeedSortBy)}
-          className={selectClass}
-        >
-          {SORTS.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-        <select
-          value={filters.productType}
-          onChange={(e) => set("productType", e.target.value as ProductType | "")}
-          className={selectClass}
-        >
-          <option value="">All</option>
-          <option value="made_to_order">Made to order</option>
-          <option value="ready_to_ship">Ready to ship</option>
-        </select>
-        <label className="flex h-10 cursor-pointer items-center gap-2 rounded-full border border-border bg-surface px-4 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted">
-          <input
-            type="checkbox"
-            checked={filters.biddingOnly}
-            onChange={(e) => set("biddingOnly", e.target.checked)}
-            className="size-4 rounded border-border accent-accent"
-          />
-          Bidding only
-        </label>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min={0}
-            value={filters.priceMin}
-            onChange={(e) => set("priceMin", e.target.value)}
-            placeholder="Min price"
-            aria-label="Minimum price"
-            className="field h-9 w-32 rounded-full px-4"
-          />
-          <span className="text-sm text-muted">to</span>
-          <input
-            type="number"
-            min={0}
-            value={filters.priceMax}
-            onChange={(e) => set("priceMax", e.target.value)}
-            placeholder="Max price"
-            aria-label="Maximum price"
-            className="field h-9 w-32 rounded-full px-4"
-          />
+      {/* Category tabs */}
+      <div className="mt-6 flex items-center gap-1.5 overflow-x-auto pb-1">
+        {QUICK_CATEGORIES.map((cat) => {
+          const active = filters.category === cat;
+          return (
+            <button
+              key={cat || "all"}
+              type="button"
+              onClick={() => set("category", cat)}
+              className={cn(
+                "h-9 shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                active
+                  ? "bg-foreground text-surface"
+                  : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",
+              )}
+            >
+              {cat || "All crafts"}
+            </button>
+          );
+        })}
+        {CATEGORIES.filter((c) => !QUICK_CATEGORIES.includes(c)).map((cat) => {
+          const active = filters.category === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => set("category", cat)}
+              className={cn(
+                "h-9 shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                active
+                  ? "bg-foreground text-surface"
+                  : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",
+              )}
+            >
+              {cat}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Secondary availability + sort strip */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div className="inline-flex rounded-lg bg-surface-muted p-1">
+          {(
+            [
+              { value: "", label: "All" },
+              { value: "ready_to_ship", label: "Ready to ship" },
+              { value: "made_to_order", label: "Made to order" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.value || "all-types"}
+              type="button"
+              onClick={() => set("productType", opt.value as ProductType | "")}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors",
+                filters.productType === opt.value
+                  ? "bg-surface text-foreground shadow-soft"
+                  : "text-secondary hover:text-foreground",
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
-        {activeCount > 0 && (
-          <button
-            type="button"
-            onClick={clearAll}
-            className="text-sm font-medium text-accent transition-colors hover:text-accent-strong"
+
+        <div className="flex items-center gap-3">
+          {activeCount > 0 && (
+            <button
+              type="button"
+              onClick={clearAll}
+              className="text-xs font-medium text-secondary hover:text-foreground"
+            >
+              Reset filters
+            </button>
+          )}
+          <select
+            value={filters.sortBy}
+            onChange={(e) => set("sortBy", e.target.value as FeedSortBy)}
+            aria-label="Sort pieces"
+            className="field h-9 py-1 text-sm"
           >
-            Clear all ({activeCount})
-          </button>
-        )}
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {error && !loading && (
@@ -278,20 +295,20 @@ export function ExploreFeed({
       )}
 
       {loading ? (
-        <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <ProductCardSkeleton key={i} />
           ))}
         </div>
       ) : products.length === 0 ? (
-        <div className="mt-8">
+        <div className="mt-10">
           <EmptyState
             icon="search"
-            title={activeCount > 0 ? "Nothing matches those filters" : "No pieces yet"}
+            title={activeCount > 0 ? "No crafts match those filters" : "No pieces yet"}
             description={
               activeCount > 0
-                ? "Try different keywords, widen the price range or turn off a filter."
-                : "Be the first artisan to share a handmade piece — it's free and takes under a minute."
+                ? "Try clearing a filter or searching for another craft."
+                : "Be the first artisan to share a handmade piece — it takes under a minute."
             }
           >
             {activeCount > 0 ? (
@@ -300,18 +317,18 @@ export function ExploreFeed({
                 onClick={clearAll}
                 className="btn btn-secondary"
               >
-                Clear filters
+                Reset filters
               </button>
             ) : (
               <Link href="/sell/new" className="btn btn-primary">
-                Sell your craft
+                Sell a craft
               </Link>
             )}
           </EmptyState>
         </div>
       ) : (
         <>
-          <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {products.map((product) => (
               <ProductCard key={product.id} product={product} />
             ))}
@@ -336,60 +353,109 @@ export function ExploreFeed({
 
 export function ProductCard({ product }: { product: Product }) {
   const cover = product.images[0];
-
+  const { addItem, openCart } = useCart();
+  const { toast } = useToast();
   const avail = availabilityMeta(product);
 
+  const canQuickAdd =
+    product.status === "active" &&
+    !product.isBiddingEnabled &&
+    !(product.productType === "ready_to_ship" && (product.quantityAvailable ?? 0) <= 0);
+
+  const handleQuickAdd = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    addItem(product, 1);
+    toast({
+      title: "Added to bag",
+      description: product.title,
+    });
+    openCart();
+  };
+
   return (
-    <Link
-      href={`/product/${product.id}`}
-      className="card-interactive group flex flex-col overflow-hidden"
-    >
-      <div className="relative aspect-[5/4] w-full overflow-hidden bg-surface-muted">
+    <article className="card-interactive group flex flex-col overflow-hidden">
+      <Link href={`/product/${product.id}`} className="relative aspect-[4/3] w-full overflow-hidden bg-surface-muted">
         {cover ? (
           <Image
             src={mediaUrl(cover)}
             alt={product.title}
             fill
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-            className="object-cover transition-transform duration-300 group-hover:scale-105"
+            className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (
           <div className="flex size-full items-center justify-center text-sm text-muted">
-            No image
+            No photo
           </div>
         )}
-        <div className="absolute left-3 top-3 flex gap-2">
-          {product.isBiddingEnabled && <span className="badge badge-info bg-white/90">Bidding</span>}
-          {avail && <span className={cn("badge", avail.cls, "bg-white/95")}>{avail.label}</span>}
+      </Link>
+
+      <div className="flex flex-1 flex-col p-5">
+        <p className="text-xs text-muted">
+          {product.category}
+          {product.region ? ` · ${product.region}` : ""}
+        </p>
+
+        <Link
+          href={`/product/${product.id}`}
+          className="mt-1.5 line-clamp-2 text-base font-semibold leading-snug text-foreground hover:underline"
+        >
+          {product.title}
+        </Link>
+
+        <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+          <div>
+            <p className="tabular-nums-price text-base font-semibold text-foreground">
+              {formatPrice(product.priceAmount, product.priceCurrency)}
+            </p>
+            {avail && (
+              <p className="mt-0.5 text-xs text-muted">{avail.label}</p>
+            )}
+          </div>
+
+          {canQuickAdd ? (
+            <button
+              type="button"
+              onClick={handleQuickAdd}
+              className="btn btn-secondary h-9 px-3.5 text-xs"
+            >
+              Add to bag
+            </button>
+          ) : (
+            <Link
+              href={`/product/${product.id}`}
+              className="btn btn-secondary h-9 px-3.5 text-xs"
+            >
+              View
+            </Link>
+          )}
         </div>
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-4">
-        <p className="line-clamp-2 text-base font-medium text-foreground">{product.title}</p>
-        <p className="text-lg font-semibold text-foreground">
-          {formatPrice(product.priceAmount, product.priceCurrency)}
-        </p>
-        <p className="mt-auto text-xs text-muted">{product.category}</p>
-      </div>
-    </Link>
+    </article>
   );
 }
 
-/** Availability language for the feed cards: availability first, craft second. */
+/** Availability text for feed cards and detail pages. */
 export function availabilityMeta(product: Product): { label: string; cls: string } | null {
   if (product.status !== "active") return null;
-  if (product.isBiddingEnabled) return null;
+  if (product.isBiddingEnabled) return { label: "Accepting offers", cls: "badge-info" };
   if (product.productType === "made_to_order") {
     const cap = product.maxConcurrentOrders ?? null;
     const fullyBooked =
       product.acceptingOrders === false ||
       (cap !== null && (product.currentOpenOrders ?? 0) >= cap);
-    return fullyBooked
-      ? { label: "Fully booked", cls: "badge-neutral" }
-      : { label: "Open for orders", cls: "badge-secondary" };
+    if (fullyBooked) return { label: "Fully booked", cls: "badge-neutral" };
+    return {
+      label: product.productionTimeDays > 0
+        ? `Made in ~${product.productionTimeDays}d`
+        : "Made to order",
+      cls: "badge-ochre",
+    };
   }
   if (product.productType === "ready_to_ship") {
     return (product.quantityAvailable ?? 0) > 0
-      ? { label: "In stock", cls: "badge-secondary" }
+      ? { label: "Ready to ship", cls: "badge-secondary" }
       : { label: "Sold out", cls: "badge-neutral" };
   }
   return null;
