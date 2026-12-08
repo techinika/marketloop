@@ -1,19 +1,20 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { cache } from "react";
 import { notFound } from "next/navigation";
 
-import { ProductCard } from "@/components/ExploreFeed";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { JsonLd } from "@/components/JsonLd";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { LocalStorefrontBanner, LocalStorefrontListings } from "@/components/LocalStorefrontClient";
 import { RatingBadge } from "@/components/ui/Rating";
 import { HandiDivider } from "@/components/HandiPattern";
 import { fetchArtisanProfile } from "@/lib/products";
 import { dummyArtisan, dummyProductsByArtisan } from "@/lib/dummyData";
+import { absoluteUrl } from "@/lib/seo";
 import type { ArtisanProfile } from "@/types";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 120;
 
 function shopNameOf(profile: ArtisanProfile): string {
   const { artisan } = profile;
@@ -28,7 +29,7 @@ function initials(name: string): string {
     .join("");
 }
 
-async function loadStorefront(uid: string): Promise<ArtisanProfile | null> {
+const loadStorefront = cache(async (uid: string): Promise<ArtisanProfile | null> => {
   if (uid === "local-studio") {
     return {
       artisan: {
@@ -63,7 +64,7 @@ async function loadStorefront(uid: string): Promise<ArtisanProfile | null> {
       hasMore: false,
     };
   }
-}
+});
 
 export async function generateMetadata({
   params,
@@ -76,9 +77,14 @@ export async function generateMetadata({
     return { title: "Artisan not found", robots: { index: false } };
   }
   const name = shopNameOf(profile);
+  const rawBio = profile.artisan.storeBio?.trim() ?? "";
   const description =
-    profile.artisan.storeBio?.slice(0, 160) ||
-    `Handmade craft by ${name} on Handi.`;
+    rawBio.length >= 120
+      ? rawBio.slice(0, 160)
+      : `${rawBio}${rawBio ? " " : ""}Shop handmade African craft directly from ${name} on Handi with escrow protection.`.slice(
+          0,
+          160,
+        );
   return {
     title: name,
     description,
@@ -98,13 +104,16 @@ export default async function ArtisanPage({
 
   const { artisan, products } = profile;
   const name = shopNameOf(profile);
+  const pageUrl = absoluteUrl(`/artisan/${uid}`);
 
   const schema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "ProfilePage",
+    url: pageUrl,
     mainEntity: {
       "@type": "Person",
       name: artisan.name,
+      url: pageUrl,
       ...(artisan.storeName ? { alternateName: artisan.storeName } : {}),
       ...(artisan.photoUrl ? { image: artisan.photoUrl } : {}),
       ...(artisan.storeRegion
@@ -159,19 +168,21 @@ export default async function ArtisanPage({
                 {artisan.photoUrl && artisan.name !== name && <span>{artisan.name}</span>}
               </div>
 
-              {artisan.storeBio && (
+              <LocalStorefrontBanner uid={uid} />
+
+              {uid !== "local-studio" && artisan.storeBio && (
                 <p className="mt-4 max-w-2xl text-base leading-7 text-secondary">
                   {artisan.storeBio}
                 </p>
               )}
 
-              {artisan.specialties.length > 0 && (
+              {uid !== "local-studio" && artisan.specialties.length > 0 && (
                 <div className="mt-4 flex flex-wrap gap-2">
                   {artisan.specialties.map((specialty) => (
                     <Link
                       key={specialty}
                       href={`/explore?category=${encodeURIComponent(specialty)}`}
-                      className="badge badge-neutral transition-colors hover:bg-surface-muted"
+                      className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
                     >
                       {specialty}
                     </Link>
@@ -183,37 +194,21 @@ export default async function ArtisanPage({
         </div>
       </section>
 
-      <section className="container-page py-10 sm:py-14">
+      <section className="container-page py-10 pb-24 sm:py-14 lg:pb-14">
         <div className="flex items-end justify-between gap-4">
           <h2 className="heading text-2xl text-foreground sm:text-3xl">
             Pieces by {name}
           </h2>
-          <span className="text-sm text-muted">
-            {products.length} {products.length === 1 ? "piece" : "pieces"}
-          </span>
+          {products.length > 0 && (
+            <span className="text-sm text-muted">
+              {products.length} {products.length === 1 ? "piece" : "pieces"}
+            </span>
+          )}
         </div>
 
         <HandiDivider className="mt-4 max-w-6xl" />
 
-        {products.length === 0 ? (
-          <div className="mt-8">
-            <EmptyState
-              icon="package"
-              title="No pieces on display yet"
-              description={`${name} hasn't published an active listing yet — check back soon.`}
-            >
-              <Link href="/explore" className="btn btn-secondary">
-                Discover other artisans
-              </Link>
-            </EmptyState>
-          </div>
-        ) : (
-          <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {products.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
-        )}
+        <LocalStorefrontListings uid={uid} initialProducts={products} artisanName={name} />
       </section>
     </div>
   );

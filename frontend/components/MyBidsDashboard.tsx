@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, mediaUrl } from "@/lib/api";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
 import { fetchMyBids, withdrawBid } from "@/lib/products";
 import type { MyBidRow, ProductStatus } from "@/types";
@@ -120,10 +121,12 @@ export function MyBidsDashboard() {
                 {bid.product ? (
                   <Link href={`/product/${bid.product.id}`} className="shrink-0">
                     {bid.product.images[0] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
+                      <Image
                         src={mediaUrl(bid.product.images[0])}
-                        alt=""
+                        alt={bid.product.title}
+                        width={64}
+                        height={64}
+                        unoptimized={isInlineMedia(mediaUrl(bid.product.images[0]))}
                         className="size-16 rounded-xl object-cover"
                       />
                     ) : (

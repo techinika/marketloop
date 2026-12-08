@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
-import { formatPrice } from "@/lib/api";
+import { formatPrice, isInlineMedia } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
 import { acceptBid, fetchProduct, fetchArtisanBids } from "@/lib/products";
 import type { Product, ArtisanBidRow } from "@/types";
@@ -71,10 +72,10 @@ export function ArtisanBidsManager() {
   return (
     <div className="max-w-3xl">
       <Link
-        href="/sell/my-listings"
+        href="/dashboard?tab=products"
         className="text-sm font-medium text-secondary transition-colors hover:text-foreground"
       >
-        &larr; My listings
+        &larr; Products &amp; Stock
       </Link>
       <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
         {product ? product.title : "Offers"}
@@ -130,12 +131,13 @@ export function ArtisanBidsManager() {
                 {index + 1}
               </span>
               {bid.buyer.photoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <Image
                   src={bid.buyer.photoUrl}
-                  alt=""
+                  alt={bid.buyer.name}
+                  width={44}
+                  height={44}
+                  unoptimized={isInlineMedia(bid.buyer.photoUrl)}
                   className="size-11 shrink-0 rounded-full border border-border object-cover"
-                  referrerPolicy="no-referrer"
                 />
               ) : (
                 <div className="size-11 shrink-0 rounded-full bg-accent-soft" />

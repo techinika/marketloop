@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { ExploreFeed } from "@/components/ExploreFeed";
+import { JsonLd } from "@/components/JsonLd";
 import { filtersFromParams, type ExploreFilters } from "@/lib/exploreFilters";
 import { fetchFeed } from "@/lib/products";
 import { DUMMY_PRODUCTS } from "@/lib/dummyData";
+import { absoluteUrl } from "@/lib/seo";
 import { ExploreSkeleton } from "@/components/ui/Skeleton";
 import type { ProductFeed } from "@/types";
 
@@ -37,15 +39,15 @@ export async function generateMetadata({
   searchParams: Promise<{ q?: string }>;
 }): Promise<Metadata> {
   const { q } = await searchParams;
-  const title = q ? `Search: ${q}` : "Discover handmade Rwandan craft";
+  const title = q ? `Search: ${q}` : "Discover Handmade African Craft";
   return {
     title,
     description:
-      "Browse handmade Rwandan craft — baskets, Imigongo art, wood carvings, jewelry and textiles. Made to order or ready to ship, straight from the artisan.",
+      "Browse handmade African craft — baskets, Imigongo art, wood carvings, beadwork, and textiles. Ready to ship or made to order, straight from the maker.",
     alternates: { canonical: "/explore" },
     openGraph: {
       title,
-      description: "Discover handmade Rwandan craft and commissioned art.",
+      description: "Browse handmade African crafts and custom commissions directly from artisans.",
       type: "website",
       url: "/explore",
     },
@@ -93,10 +95,22 @@ export default async function ExplorePage({
     };
   }
 
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: "Discover Handmade African Craft",
+    description:
+      "Browse handmade African craft — baskets, Imigongo art, wood carvings, beadwork, and textiles.",
+    url: absoluteUrl("/explore"),
+  };
+
   return (
-    <Suspense fallback={<ExploreSkeleton />}>
-      <ExploreFeed initialData={initial} initialFilters={filters} />
-    </Suspense>
+    <>
+      <JsonLd data={schema} />
+      <Suspense fallback={<ExploreSkeleton />}>
+        <ExploreFeed initialData={initial} initialFilters={filters} />
+      </Suspense>
+    </>
   );
 }
 

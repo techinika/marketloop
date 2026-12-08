@@ -22,7 +22,7 @@ for (const host of mediaHosts) {
     { protocol: "https", hostname: host, port, pathname: "/media/**" },
   );
 }
-// Firebase Auth avatar URLs (Google profile pictures).
+// Firebase Auth avatar URLs & verified external craft photography.
 remotePatterns.push(
   { protocol: "https", hostname: "**.googleusercontent.com" },
   { protocol: "http", hostname: "**.googleusercontent.com" },

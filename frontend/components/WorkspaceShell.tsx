@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 
 import { useSession } from "@/components/SessionContext";
 import { useCart } from "@/components/CartContext";
+import { NotificationBell } from "@/components/NotificationBell";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/cn";
 
@@ -99,7 +100,9 @@ function SidebarLinks({ mode }: { mode: "seller" | "admin" }) {
             id: "products",
             label: "Products & Stock",
             href: "/dashboard?tab=products",
-            active: pathname === "/dashboard" && tabParam === "products",
+            active:
+              (pathname === "/dashboard" && tabParam === "products") ||
+              pathname.startsWith("/sell/my-listings"),
             icon: (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true">
                 <path d="m7.5 4.27 9 5.15" />
@@ -119,22 +122,6 @@ function SidebarLinks({ mode }: { mode: "seller" | "admin" }) {
                 <circle cx="12" cy="12" r="9" />
                 <path d="M12 8v8" />
                 <path d="M8 12h8" />
-              </svg>
-            ),
-          },
-          {
-            id: "listings",
-            label: "Studio Listings",
-            href: "/sell/my-listings",
-            active: pathname.startsWith("/sell/my-listings"),
-            icon: (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true">
-                <path d="M8 6h13" />
-                <path d="M8 12h13" />
-                <path d="M8 18h13" />
-                <path d="M3 6h.01" />
-                <path d="M3 12h.01" />
-                <path d="M3 18h.01" />
               </svg>
             ),
           },
@@ -356,6 +343,7 @@ export function WorkspaceShell({
                 {mode === "admin" ? "Super Admin" : "Seller Studio"}
               </p>
             </div>
+            <NotificationBell />
           </div>
 
           <Suspense fallback={null}>
@@ -436,6 +424,7 @@ export function WorkspaceShell({
                 )}
               </button>
             )}
+            <NotificationBell />
             <button
               type="button"
               onClick={() => openAuthSheet(mode)}

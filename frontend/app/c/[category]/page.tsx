@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { categoryMetaBySlug, categoryToSlug, FEATURED_CATEGORIES } from "@/lib/categoryMeta";
 import { dummyProductsByCategory } from "@/lib/dummyData";
 import { fetchFeed } from "@/lib/products";
+import { absoluteUrl } from "@/lib/seo";
 import type { Product } from "@/types";
 
 // Listings change over time — refresh the prerender rather than freezing it.
@@ -31,8 +32,11 @@ export async function generateMetadata({
   const meta = categoryMetaBySlug(slug);
   if (!meta) return { title: "Category not found", robots: { index: false } };
 
-  const title = `${meta.name} — handmade in Rwanda`;
-  const description = `${meta.blurb} Discover handmade ${meta.name.toLowerCase()} from verified Rwandan artisans on Handi.`;
+  const title = `${meta.name} — Handmade Craft`;
+  const description = `${meta.blurb} Shop handmade ${meta.name.toLowerCase()} directly from verified African artisans on Handi with escrow protection.`.slice(
+    0,
+    160,
+  );
   return {
     title,
     description,
@@ -65,12 +69,22 @@ export default async function CategoryPage({
   }
   if (products.length === 0) products = dummyProductsByCategory(meta.name);
 
+  const pageUrl = absoluteUrl(`/c/${slug}`);
   const schema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "CollectionPage",
-    name: `${meta.name} — handmade in Rwanda`,
+    name: `${meta.name} — Handmade African Craft`,
     description: meta.blurb,
-    url: `/c/${slug}`,
+    url: pageUrl,
+    mainEntity: {
+      "@type": "ItemList",
+      itemListElement: products.slice(0, 12).map((product, index) => ({
+        "@type": "ListItem",
+        position: index + 1,
+        url: absoluteUrl(`/product/${product.id}`),
+        name: product.title,
+      })),
+    },
   };
 
   return (
@@ -99,16 +113,16 @@ export default async function CategoryPage({
         </div>
       </section>
 
-      <section className="container-page py-10 sm:py-14">
+      <section className="container-page py-10 pb-24 sm:py-14 lg:pb-14">
         <div className="flex items-end justify-between gap-4">
           <h2 className="heading text-2xl text-foreground sm:text-3xl">
             {meta.name} on Handi
           </h2>
           <Link
             href={`/explore?category=${encodeURIComponent(meta.name)}`}
-            className="btn btn-secondary"
+            className="btn btn-secondary min-h-[44px]"
           >
-            Filter & sort
+            Filter &amp; sort
           </Link>
         </div>
 
@@ -139,7 +153,7 @@ export default async function CategoryPage({
             <Link
               key={c.name}
               href={`/c/${categoryToSlug(c.name)}`}
-              className="badge badge-neutral transition-colors hover:bg-surface-muted"
+              className="rounded-lg border border-border bg-surface px-3.5 py-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
             >
               {c.name}
             </Link>

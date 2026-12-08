@@ -6,10 +6,9 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { JsonLd } from "@/components/JsonLd";
 import { ToastProvider } from "@/components/ui/Toast";
 import { SessionProvider } from "@/components/SessionContext";
-import { AuthSheet } from "@/components/AuthSheet";
 import { BottomNav } from "@/components/BottomNav";
 import { CartProvider } from "@/components/CartContext";
-import { CartDrawer } from "@/components/CartDrawer";
+import { GlobalOverlays } from "@/components/GlobalOverlays";
 import { siteUrl } from "@/lib/env";
 import { organizationSchema } from "@/lib/seo";
 import "@/styles/globals.css";
@@ -34,11 +33,11 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Handi — African Handcrafts, Straight From the Maker",
+    default: "Handi — African Handcrafts Direct From Artisans",
     template: "%s — Handi",
   },
   description:
-    "Discover authentic African handcrafts — woven baskets, Imigongo panels, wood carvings, beadwork and textiles. Simple to buy, simple to sell, protected by escrow.",
+    "Discover authentic African handcrafts — woven baskets, Imigongo art, wood carvings, and beadwork. Shop directly from artisans with escrow protection.",
   robots: {
     index: true,
     follow: true,
@@ -46,9 +45,9 @@ export const metadata: Metadata = {
   },
   openGraph: {
     siteName: "Handi",
-    title: "Handi — African Handcrafts, Straight From the Maker",
+    title: "Handi — African Handcrafts Direct From Artisans",
     description:
-      "Discover baskets, Imigongo art, wood carvings and more from African artisans.",
+      "Discover baskets, Imigongo art, wood carvings, and beadwork directly from African artisans.",
     type: "website",
     url: "/",
     locale: "en_RW",
@@ -63,9 +62,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Handi — African Handcrafts, Straight From the Maker",
+    title: "Handi — African Handcrafts Direct From Artisans",
     description:
-      "Discover textiles, baskets, carvings and art — straight from the artisan.",
+      "Discover authentic baskets, carvings, textiles, and art — straight from the maker.",
     images: ["/twitter-image"],
   },
 };
@@ -92,8 +91,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <main className="flex flex-1 flex-col">{children}</main>
               <SiteFooter />
               <BottomNav />
-              <CartDrawer />
-              <AuthSheet />
+              <GlobalOverlays />
             </CartProvider>
           </SessionProvider>
         </ToastProvider>

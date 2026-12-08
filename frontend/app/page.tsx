@@ -4,6 +4,9 @@ import Link from "next/link";
 import { HeroGallery } from "@/components/HeroGallery";
 import { HomeCatalogSection } from "@/components/HomeCatalogSection";
 import { FeaturedArtisans } from "@/components/FeaturedArtisans";
+import { SellerInviteCard } from "@/components/SellerInviteCard";
+import { JsonLd } from "@/components/JsonLd";
+import { siteUrl } from "@/lib/env";
 import { fetchArtisans, fetchFeed } from "@/lib/products";
 import {
   DUMMY_ARTISANS,
@@ -12,9 +15,9 @@ import {
 } from "@/lib/dummyData";
 
 export const metadata: Metadata = {
-  title: "Handi — African Handcrafts, Straight From the Maker",
+  title: "Handi — African Handcrafts Direct From Artisans",
   description:
-    "Discover authentic African handcrafts — woven baskets, Imigongo art, wood carvings, jewelry and textiles. Easy to buy, simple to sell, protected by escrow.",
+    "Shop authentic African handcrafts — woven baskets, Imigongo art, wood carvings, and beadwork. Easy to buy, simple to sell, protected by escrow.",
   alternates: { canonical: "/" },
 };
 
@@ -38,16 +41,18 @@ export default async function Home() {
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: "Handi",
-    url: "/",
+    url: siteUrl,
     description: metadata.description,
+    potentialAction: {
+      "@type": "SearchAction",
+      target: `${siteUrl}/explore?q={search_term_string}`,
+      "query-input": "required name=search_term_string",
+    },
   };
 
   return (
     <div className="flex-1">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
-      />
+      <JsonLd data={websiteSchema} />
 
       {/* Section 1: Calm Editorial Split Hero */}
       <section className="border-b border-border bg-surface">
@@ -114,22 +119,7 @@ export default async function Home() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-border bg-surface p-8">
-            <h3 className="heading text-2xl text-foreground">
-              Are you an artisan?
-            </h3>
-            <p className="mt-2 text-sm leading-6 text-secondary">
-              Share your work with buyers everywhere. Upload photos, set your price, and start receiving orders right away.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link href="/sell/new" className="btn btn-primary">
-                Start selling
-              </Link>
-              <Link href="/sell/my-listings" className="btn btn-secondary">
-                Manage listings
-              </Link>
-            </div>
-          </div>
+          <SellerInviteCard />
         </div>
       </section>
     </div>

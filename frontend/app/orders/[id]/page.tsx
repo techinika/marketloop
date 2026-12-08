@@ -137,18 +137,14 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
       const data = await fetchOrder(orderId);
       setDetail(data);
       setError(null);
-      if (data.order.escrowStatus === "held") {
-        setCanConfirm(await fetchCanConfirm(orderId));
-      } else {
-        setCanConfirm(null);
-      }
-      // Full product (customization questions, production time) for the brief.
-      try {
-        const pd = await fetchProduct(data.order.productId);
-        setFullProduct(pd.product);
-      } catch {
-        setFullProduct(null);
-      }
+      const [confirmRes, productRes] = await Promise.all([
+        data.order.escrowStatus === "held"
+          ? fetchCanConfirm(orderId).catch(() => null)
+          : Promise.resolve(null),
+        fetchProduct(data.order.productId).catch(() => null),
+      ]);
+      setCanConfirm(confirmRes);
+      setFullProduct(productRes?.product ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load order");
     }
@@ -175,17 +171,26 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
     void loadOrder();
   }, [loadOrder]);
 
-  // Chat: initial load + poll every 10s + refresh on focus.
+  // Chat: initial load + visibility-aware poll every 10s + refresh on focus/visibility.
   useEffect(() => {
     if (!orderId || !user) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial thread fetch on mount
     void loadMessages();
-    const interval = setInterval(() => void loadMessages(), 10_000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadMessages();
+      }
+    }, 10_000);
     const onFocus = () => void loadMessages();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadMessages();
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [orderId, user, loadMessages]);
 

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
+import { NotificationBell } from "@/components/NotificationBell";
 
 function isWorkspaceRoute(pathname: string): boolean {
   return (
@@ -83,6 +84,8 @@ export function SiteHeader() {
             )}
           </button>
 
+          <NotificationBell />
+
           <button
             type="button"
             onClick={() => openAuthSheet("buyer")}
@@ -130,7 +133,9 @@ export function SiteHeader() {
           })}
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <NotificationBell />
+
           <button
             type="button"
             onClick={() => openAuthSheet("buyer")}

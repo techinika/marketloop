@@ -51,7 +51,7 @@ export function HomeCatalogSection({ products }: { products: Product[] }) {
               type="button"
               onClick={() => setSelected(tab)}
               className={cn(
-                "h-9 shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "min-h-[44px] shrink-0 rounded-lg px-4 text-sm font-medium whitespace-nowrap transition-colors",
                 active
                   ? "bg-foreground text-surface"
                   : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { saveLocalOrder, type LocalOrder } from "@/lib/localMarket";
 import { cn } from "@/lib/cn";
 
@@ -256,6 +256,7 @@ export function CartDrawer() {
                         src={mediaUrl(item.product.images[0])}
                         alt={item.product.title}
                         fill
+                        unoptimized={isInlineMedia(mediaUrl(item.product.images[0]))}
                         sizes="80px"
                         className="object-cover"
                       />

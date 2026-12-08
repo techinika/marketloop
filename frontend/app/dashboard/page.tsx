@@ -1,10 +1,12 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
 import {
   deleteLocalListing,
@@ -21,9 +23,13 @@ import {
 } from "@/lib/reports";
 import type { DashboardOrder, Product } from "@/types";
 import { cn } from "@/lib/cn";
-import { RevenueBarChart } from "@/components/RevenueBarChart";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
+
+const RevenueBarChart = dynamic(
+  () => import("@/components/RevenueBarChart").then((m) => m.RevenueBarChart),
+  { ssr: false, loading: () => <div className="skeleton h-40 w-full rounded-xl" /> },
+);
 
 type DashboardTab = "overview" | "products" | "purchases";
 
@@ -346,58 +352,91 @@ function DashboardInner() {
                 No sales in this timeframe yet.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-left text-sm">
-                  <thead className="border-b border-border bg-background text-xs font-medium text-muted">
-                    <tr>
-                      <th className="px-6 py-3">Order</th>
-                      <th className="px-4 py-3">Date</th>
-                      <th className="px-4 py-3">Craft</th>
-                      <th className="px-4 py-3">Buyer</th>
-                      <th className="px-4 py-3 text-right">Qty</th>
-                      <th className="px-4 py-3 text-right">Gross</th>
-                      <th className="px-4 py-3 text-right">Net Payout</th>
-                      <th className="px-6 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {report.orders.map((order) => {
-                      const statusMeta = escrowLabel(order.escrowStatus);
-                      return (
-                        <tr key={`${order.id}-${order.productId}`} className="transition-colors hover:bg-surface-muted/60">
-                          <td className="tabular-nums-price px-6 py-3 font-mono text-xs text-secondary">
-                            {order.id}
-                          </td>
-                          <td className="tabular-nums-price px-4 py-3 text-xs text-muted">
-                            {formatDate(order.createdAt)}
-                          </td>
-                          <td className="px-4 py-3">
+              <>
+                <ul className="divide-y divide-border md:hidden">
+                  {report.orders.map((order) => {
+                    const statusMeta = escrowLabel(order.escrowStatus);
+                    return (
+                      <li key={`m-${order.id}-${order.productId}`} className="space-y-2 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
                             <Link
                               href={`/product/${order.productId}`}
-                              className="font-medium text-foreground hover:underline"
+                              className="block truncate text-sm font-medium text-foreground hover:underline"
                             >
                               {order.productTitle}
                             </Link>
-                          </td>
-                          <td className="px-4 py-3 text-secondary">{order.buyerName}</td>
-                          <td className="tabular-nums-price px-4 py-3 text-right text-secondary">
-                            {order.quantity}
-                          </td>
-                          <td className="tabular-nums-price px-4 py-3 text-right text-secondary">
-                            {formatPrice(order.amount, order.currency)}
-                          </td>
-                          <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
-                            {formatPrice(order.sellerNet, order.currency)}
-                          </td>
-                          <td className={cn("px-6 py-3 text-xs font-medium", statusMeta.cls)}>
+                            <p className="mt-0.5 text-xs text-muted">
+                              {order.buyerName} · Qty {order.quantity} · {formatDate(order.createdAt)}
+                            </p>
+                          </div>
+                          <span className={cn("shrink-0 text-xs font-medium", statusMeta.cls)}>
                             {statusMeta.text}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-mono text-muted">{order.id}</span>
+                          <span className="tabular-nums-price font-semibold text-foreground">
+                            Net {formatPrice(order.sellerNet, order.currency)}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full min-w-[760px] text-left text-sm">
+                    <thead className="border-b border-border bg-background text-xs font-medium text-muted">
+                      <tr>
+                        <th className="px-6 py-3">Order</th>
+                        <th className="px-4 py-3">Date</th>
+                        <th className="px-4 py-3">Craft</th>
+                        <th className="px-4 py-3">Buyer</th>
+                        <th className="px-4 py-3 text-right">Qty</th>
+                        <th className="px-4 py-3 text-right">Gross</th>
+                        <th className="px-4 py-3 text-right">Net Payout</th>
+                        <th className="px-6 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {report.orders.map((order) => {
+                        const statusMeta = escrowLabel(order.escrowStatus);
+                        return (
+                          <tr key={`${order.id}-${order.productId}`} className="transition-colors hover:bg-surface-muted/60">
+                            <td className="tabular-nums-price px-6 py-3 font-mono text-xs text-secondary">
+                              {order.id}
+                            </td>
+                            <td className="tabular-nums-price px-4 py-3 text-xs text-muted">
+                              {formatDate(order.createdAt)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <Link
+                                href={`/product/${order.productId}`}
+                                className="font-medium text-foreground hover:underline"
+                              >
+                                {order.productTitle}
+                              </Link>
+                            </td>
+                            <td className="px-4 py-3 text-secondary">{order.buyerName}</td>
+                            <td className="tabular-nums-price px-4 py-3 text-right text-secondary">
+                              {order.quantity}
+                            </td>
+                            <td className="tabular-nums-price px-4 py-3 text-right text-secondary">
+                              {formatPrice(order.amount, order.currency)}
+                            </td>
+                            <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
+                              {formatPrice(order.sellerNet, order.currency)}
+                            </td>
+                            <td className={cn("px-6 py-3 text-xs font-medium", statusMeta.cls)}>
+                              {statusMeta.text}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
 
@@ -416,7 +455,33 @@ function DashboardInner() {
                 Manage all products →
               </button>
             </div>
-            <div className="overflow-x-auto">
+            <ul className="divide-y divide-border md:hidden">
+              {report.products.slice(0, 5).map((p) => (
+                <li key={`mp-${p.id}`} className="flex items-center justify-between gap-3 p-4">
+                  <div className="min-w-0">
+                    <Link href={`/product/${p.id}`} className="block truncate text-sm font-medium text-foreground hover:underline">
+                      {p.title}
+                    </Link>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {p.category} · {p.unitsSold} sold
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="tabular-nums-price text-sm font-semibold text-foreground">
+                      {formatPrice(p.revenueRwf, "RWF")}
+                    </p>
+                    <p className="text-xs text-muted">
+                      {p.productType === "made_to_order"
+                        ? p.acceptingOrders === false
+                          ? "Paused"
+                          : `~${p.productionTimeDays || 7}d`
+                        : `${p.quantityAvailable ?? 0} left`}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[680px] text-left text-sm">
                 <thead className="border-b border-border bg-background text-xs font-medium text-muted">
                   <tr>
@@ -472,9 +537,9 @@ function DashboardInner() {
               placeholder="Search your products by title or category..."
               className="field w-full sm:max-w-sm"
             />
-            <Link href="/sell/my-listings" className="text-xs font-medium text-accent hover:underline">
-              Open full listings page →
-            </Link>
+            <span className="text-xs text-muted">
+              {filteredProducts.length} {filteredProducts.length === 1 ? "craft" : "crafts"}
+            </span>
           </div>
 
           {filteredProducts.length === 0 ? (
@@ -488,111 +553,218 @@ function DashboardInner() {
               </Link>
             </EmptyState>
           ) : (
-            <div className="card overflow-x-auto">
-              <table className="w-full min-w-[820px] text-left text-sm">
-                <thead className="border-b border-border bg-background text-xs font-medium text-muted">
-                  <tr>
-                    <th className="px-6 py-3">Craft</th>
-                    <th className="px-4 py-3 text-right">Price</th>
-                    <th className="px-4 py-3 text-right">Sold</th>
-                    <th className="px-4 py-3 text-right">Revenue</th>
-                    <th className="px-4 py-3">Inventory / Status</th>
-                    <th className="px-6 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {filteredProducts.map((p) => {
-                    const isRts = p.productType === "ready_to_ship";
-                    return (
-                      <tr key={p.id} className="transition-colors hover:bg-surface-muted/60">
-                        <td className="px-6 py-3.5">
-                          <div className="flex items-center gap-3">
-                            {p.images[0] ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={mediaUrl(p.images[0])}
-                                alt={p.title}
-                                className="h-11 w-14 shrink-0 rounded-lg border border-border object-cover"
-                              />
-                            ) : (
-                              <div className="h-11 w-14 shrink-0 rounded-lg bg-surface-muted" />
-                            )}
-                            <div className="min-w-0">
-                              <Link
-                                href={`/product/${p.id}`}
-                                className="block truncate font-medium text-foreground hover:underline"
-                              >
-                                {p.title}
-                              </Link>
-                              <p className="text-xs text-muted">
-                                {p.category}
-                                {p.region ? ` · ${p.region}` : ""}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="tabular-nums-price px-4 py-3.5 text-right text-secondary">
-                          {formatPrice(p.priceAmount, p.priceCurrency)}
-                        </td>
-                        <td className="tabular-nums-price px-4 py-3.5 text-right text-secondary">
-                          {p.unitsSold}
-                        </td>
-                        <td className="tabular-nums-price px-4 py-3.5 text-right font-medium text-foreground">
-                          {formatPrice(p.revenueRwf, "RWF")}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          {isRts ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleAdjustStock(p, -1)}
-                                className="flex size-7 items-center justify-center rounded border border-border text-xs hover:bg-surface-muted"
-                                aria-label="Decrease stock"
-                              >
-                                −
-                              </button>
-                              <span className="tabular-nums-price w-16 text-center text-xs text-foreground">
-                                {p.quantityAvailable ?? 0} left
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleAdjustStock(p, 1)}
-                                className="flex size-7 items-center justify-center rounded border border-border text-xs hover:bg-surface-muted"
-                                aria-label="Increase stock"
-                              >
-                                +
-                              </button>
-                            </div>
-                          ) : (
+            <>
+              {/* Mobile stacked cards */}
+              <ul className="space-y-3 md:hidden">
+                {filteredProducts.map((p) => {
+                  const isRts = p.productType === "ready_to_ship";
+                  const thumb = p.images[0] ? mediaUrl(p.images[0]) : null;
+                  return (
+                    <li key={`mp-card-${p.id}`} className="card space-y-3 p-4">
+                      <div className="flex items-start gap-3">
+                        {thumb ? (
+                          <Image
+                            src={thumb}
+                            alt={p.title}
+                            width={56}
+                            height={44}
+                            unoptimized={isInlineMedia(thumb)}
+                            className="h-12 w-14 shrink-0 rounded-lg border border-border object-cover"
+                          />
+                        ) : (
+                          <div className="h-12 w-14 shrink-0 rounded-lg bg-surface-muted" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <Link
+                            href={`/product/${p.id}`}
+                            className="block truncate text-sm font-semibold text-foreground hover:underline"
+                          >
+                            {p.title}
+                          </Link>
+                          <p className="text-xs text-muted">
+                            {p.category}
+                            {p.region ? ` · ${p.region}` : ""}
+                          </p>
+                          <p className="tabular-nums-price mt-1 text-xs font-medium text-foreground">
+                            {formatPrice(p.priceAmount, p.priceCurrency)} · {p.unitsSold} sold
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                        {isRts ? (
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleToggleMto(p)}
-                              className="text-xs font-medium text-accent hover:underline"
+                              onClick={() => handleAdjustStock(p, -1)}
+                              className="flex size-10 items-center justify-center rounded-lg border border-border text-sm hover:bg-surface-muted"
+                              aria-label="Decrease stock"
                             >
-                              {p.acceptingOrders === false ? "Paused · Resume" : "Accepting · Pause"}
+                              −
                             </button>
-                          )}
-                        </td>
-                        <td className="px-6 py-3.5 text-right">
-                          <div className="inline-flex items-center gap-3 text-xs">
-                            <Link href={`/product/${p.id}`} className="font-medium text-secondary hover:text-foreground">
-                              View
+                            <span className="tabular-nums-price w-14 text-center text-xs text-foreground">
+                              {p.quantityAvailable ?? 0} left
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleAdjustStock(p, 1)}
+                              className="flex size-10 items-center justify-center rounded-lg border border-border text-sm hover:bg-surface-muted"
+                              aria-label="Increase stock"
+                            >
+                              +
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMto(p)}
+                            className="min-h-[40px] rounded-lg border border-border px-3 text-xs font-medium text-accent hover:bg-surface-muted"
+                          >
+                            {p.acceptingOrders === false ? "Paused · Resume" : "Accepting · Pause"}
+                          </button>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          {p.isBiddingEnabled && p.status === "active" && (
+                            <Link
+                              href={`/sell/my-listings/${p.id}/bids`}
+                              className="btn btn-secondary min-h-[40px] px-3 text-xs"
+                            >
+                              Offers
                             </Link>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveProduct(p)}
-                              className="font-medium text-danger hover:underline"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveProduct(p)}
+                            className="btn btn-danger-ghost min-h-[40px] px-3 text-xs"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {/* Desktop table */}
+              <div className="card hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[820px] text-left text-sm">
+                  <thead className="border-b border-border bg-background text-xs font-medium text-muted">
+                    <tr>
+                      <th className="px-6 py-3">Craft</th>
+                      <th className="px-4 py-3 text-right">Price</th>
+                      <th className="px-4 py-3 text-right">Sold</th>
+                      <th className="px-4 py-3 text-right">Revenue</th>
+                      <th className="px-4 py-3">Inventory / Status</th>
+                      <th className="px-6 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredProducts.map((p) => {
+                      const isRts = p.productType === "ready_to_ship";
+                      const thumb = p.images[0] ? mediaUrl(p.images[0]) : null;
+                      return (
+                        <tr key={p.id} className="transition-colors hover:bg-surface-muted/60">
+                          <td className="px-6 py-3.5">
+                            <div className="flex items-center gap-3">
+                              {thumb ? (
+                                <Image
+                                  src={thumb}
+                                  alt={p.title}
+                                  width={56}
+                                  height={44}
+                                  unoptimized={isInlineMedia(thumb)}
+                                  className="h-11 w-14 shrink-0 rounded-lg border border-border object-cover"
+                                />
+                              ) : (
+                                <div className="h-11 w-14 shrink-0 rounded-lg bg-surface-muted" />
+                              )}
+                              <div className="min-w-0">
+                                <Link
+                                  href={`/product/${p.id}`}
+                                  className="block truncate font-medium text-foreground hover:underline"
+                                >
+                                  {p.title}
+                                </Link>
+                                <p className="text-xs text-muted">
+                                  {p.category}
+                                  {p.region ? ` · ${p.region}` : ""}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="tabular-nums-price px-4 py-3.5 text-right text-secondary">
+                            {formatPrice(p.priceAmount, p.priceCurrency)}
+                          </td>
+                          <td className="tabular-nums-price px-4 py-3.5 text-right text-secondary">
+                            {p.unitsSold}
+                          </td>
+                          <td className="tabular-nums-price px-4 py-3.5 text-right font-medium text-foreground">
+                            {formatPrice(p.revenueRwf, "RWF")}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            {isRts ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStock(p, -1)}
+                                  className="flex size-8 items-center justify-center rounded border border-border text-xs hover:bg-surface-muted"
+                                  aria-label="Decrease stock"
+                                >
+                                  −
+                                </button>
+                                <span className="tabular-nums-price w-14 text-center text-xs text-foreground">
+                                  {p.quantityAvailable ?? 0} left
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStock(p, 1)}
+                                  className="flex size-8 items-center justify-center rounded border border-border text-xs hover:bg-surface-muted"
+                                  aria-label="Increase stock"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMto(p)}
+                                className="text-xs font-medium text-accent hover:underline"
+                              >
+                                {p.acceptingOrders === false ? "Paused · Resume" : "Accepting · Pause"}
+                              </button>
+                            )}
+                          </td>
+                          <td className="px-6 py-3.5 text-right">
+                            <div className="inline-flex items-center gap-3 text-xs">
+                              {p.isBiddingEnabled && p.status === "active" && (
+                                <Link
+                                  href={`/sell/my-listings/${p.id}/bids`}
+                                  className="font-medium text-accent hover:underline"
+                                >
+                                  Offers
+                                </Link>
+                              )}
+                              <Link href={`/product/${p.id}`} className="font-medium text-secondary hover:text-foreground">
+                                View
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveProduct(p)}
+                                className="font-medium text-danger hover:underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -637,18 +809,22 @@ function DashboardInner() {
                   </div>
 
                   <ul className="mt-3.5 space-y-2.5">
-                    {order.items.map((item, i) => (
-                      <li key={`${item.productId}-${i}`} className="flex items-center gap-3">
-                        {item.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={mediaUrl(item.image)}
-                            alt={item.title}
-                            className="h-11 w-14 shrink-0 rounded-lg border border-border object-cover"
-                          />
-                        ) : (
-                          <div className="h-11 w-14 shrink-0 rounded-lg bg-surface-muted" />
-                        )}
+                    {order.items.map((item, i) => {
+                      const itemSrc = item.image ? mediaUrl(item.image) : null;
+                      return (
+                        <li key={`${item.productId}-${i}`} className="flex items-center gap-3">
+                          {itemSrc ? (
+                            <Image
+                              src={itemSrc}
+                              alt={item.title}
+                              width={56}
+                              height={44}
+                              unoptimized={isInlineMedia(itemSrc)}
+                              className="h-11 w-14 shrink-0 rounded-lg border border-border object-cover"
+                            />
+                          ) : (
+                            <div className="h-11 w-14 shrink-0 rounded-lg bg-surface-muted" />
+                          )}
                         <div className="min-w-0 flex-1">
                           <Link
                             href={`/product/${item.productId}`}
@@ -661,11 +837,12 @@ function DashboardInner() {
                             {item.note ? ` · Note: ${item.note}` : ""}
                           </p>
                         </div>
-                        <span className="tabular-nums-price text-sm text-secondary">
-                          {formatPrice(item.priceAmount * item.quantity, item.currency)}
-                        </span>
-                      </li>
-                    ))}
+                          <span className="tabular-nums-price text-sm text-secondary">
+                            {formatPrice(item.priceAmount * item.quantity, item.currency)}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
 
                   {order.status !== "delivered" && (

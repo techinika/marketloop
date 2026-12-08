@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { fetchFeed } from "@/lib/products";
 import {
   DEFAULT_FILTERS,
@@ -381,6 +381,7 @@ export function ProductCard({ product }: { product: Product }) {
             src={mediaUrl(cover)}
             alt={product.title}
             fill
+            unoptimized={isInlineMedia(mediaUrl(cover))}
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
             className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />

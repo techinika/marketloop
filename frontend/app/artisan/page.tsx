@@ -8,19 +8,20 @@ import { HandiDivider } from "@/components/HandiPattern";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DUMMY_ARTISANS } from "@/lib/dummyData";
 import { fetchArtisans } from "@/lib/products";
+import { absoluteUrl } from "@/lib/seo";
 import type { ArtisanStorefront } from "@/types";
 
 // Shops change over time — refresh the prerender rather than freezing it.
 export const revalidate = 300;
 
 export const metadata: Metadata = {
-  title: "Artisan shops — meet the makers",
+  title: "Artisan Shops — Meet the Makers",
   description:
-    "Browse the Rwandan artisans and studios behind every piece on Handi — weavers, Imigongo artists, carvers and beadworkers, each with a verifiable shop.",
+    "Browse African artisans and studios behind every piece on Handi — weavers, Imigongo artists, carvers, and beadworkers with verifiable shops.",
   alternates: { canonical: "/artisan" },
   openGraph: {
-    title: "Artisan shops — meet the makers",
-    description: "Browse the Rwandan artisans and studios behind every piece on Handi.",
+    title: "Artisan Shops — Meet the Makers",
+    description: "Browse the African artisans and studios behind every handmade craft on Handi.",
     url: "/artisan",
     type: "website",
   },
@@ -40,8 +41,8 @@ export default async function ArtisansPage() {
     "@type": "CollectionPage",
     name: "Artisan shops on Handi",
     description:
-      "Rwandan artisans and studios selling handmade craft on Handi — weavers, Imigongo artists, carvers and beadworkers.",
-    url: "/artisan",
+      "African artisans and studios selling handmade craft on Handi — weavers, Imigongo artists, carvers, and beadworkers.",
+    url: absoluteUrl("/artisan"),
   };
 
   return (
@@ -56,19 +57,21 @@ export default async function ArtisansPage() {
               { name: "Artisans", path: "/artisan" },
             ]}
           />
-          <span className="badge badge-neutral mt-6">The makers</span>
-          <h1 className="heading mt-4 text-3xl text-foreground sm:text-4xl">
+          <p className="mt-6 text-xs font-medium uppercase tracking-wide text-accent-strong">
+            The makers
+          </p>
+          <h1 className="heading mt-2 text-3xl text-foreground sm:text-4xl">
             Artisan shops
           </h1>
           <p className="mt-3 max-w-2xl text-base leading-7 text-secondary">
             Every piece on Handi comes from a named, verifiable maker. Meet the
-            weavers, Imigongo artists, carvers and beadworkers behind the work —
+            weavers, Imigongo artists, carvers, and beadworkers behind the work —
             then commission straight from their shop.
           </p>
         </div>
       </section>
 
-      <section className="container-page py-10 sm:py-14">
+      <section className="container-page py-10 pb-24 sm:py-14 lg:pb-14">
         <div className="flex items-end justify-between gap-4">
           <h2 className="heading text-2xl text-foreground sm:text-3xl">
             Shops to explore

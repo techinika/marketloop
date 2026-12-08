@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { deleteLocalListing } from "@/lib/localMarket";
 import { fetchMyListings, updateProduct } from "@/lib/products";
 import type { Product } from "@/types";
@@ -199,10 +200,12 @@ export function MyListings() {
                 <div className="flex flex-wrap items-center gap-4">
                   <Link href={`/product/${product.id}`} className="shrink-0">
                     {product.images[0] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
+                      <Image
                         src={mediaUrl(product.images[0])}
                         alt={product.title}
+                        width={96}
+                        height={80}
+                        unoptimized={isInlineMedia(mediaUrl(product.images[0]))}
                         className="h-20 w-24 rounded-xl border border-border object-cover"
                       />
                     ) : (

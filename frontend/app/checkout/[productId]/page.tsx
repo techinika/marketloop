@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, mediaUrl } from "@/lib/api";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
+import { saveLocalOrder } from "@/lib/localMarket";
 import { createOrder, fetchOrder } from "@/lib/orders";
 import { fetchProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
@@ -16,6 +17,10 @@ const PHONE_RE = /^\+?\d{9,15}$/;
 
 function answerValue(optionId: string, responses: Record<string, string>): string {
   return responses[optionId] ?? "";
+}
+
+function buildInstantOrderId(): string {
+  return `ORD-${Date.now().toString(36).slice(-5).toUpperCase()}`;
 }
 
 type Phase = "start" | "awaiting" | "success" | "failed";
@@ -72,14 +77,16 @@ function CheckoutBody({
   productIdPromise: Promise<{ productId: string }>;
   searchParamsPromise: Promise<{ amount?: string; currency?: string }>;
 }) {
-  const { firebaseUser: user, openAuthSheet } = useSession();
+  const { user, firebaseUser, openAuthSheet } = useSession();
   const [productId, setProductId] = useState<string | null>(null);
   const [queryAmount, setQueryAmount] = useState<number | null>(null);
   const [queryCurrency, setQueryCurrency] = useState<Currency | null>(null);
 
   const [detail, setDetail] = useState<ProductDetail | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
+  const [localOrderId, setLocalOrderId] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
   const [phase, setPhase] = useState<Phase>("start");
   const [error, setError] = useState<string | null>(null);
 
@@ -90,6 +97,13 @@ function CheckoutBody({
   const [refImageFile, setRefImageFile] = useState<File | null>(null);
   const [requestNote, setRequestNote] = useState("");
   const preparedRefKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (user?.phone) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- prefill phone from session
+      setPhone((prev) => prev || user.phone || "");
+    }
+  }, [user]);
 
   // Total added by the buyer's current customization answers, for the preview.
   const customTotal = (detail?.product.customizationOptions ?? []).reduce((sum, opt) => {
@@ -163,6 +177,47 @@ function CheckoutBody({
 
   const startPayment = async () => {
     if (!user || !productId || !product) return;
+
+    const useInstantFallback =
+      !firebaseUser || productId.startsWith("local-") || productId.startsWith("demo-");
+
+    if (useInstantFallback) {
+      if (isRWF && !PHONE_RE.test(phone.trim())) {
+        setError("Enter a valid MTN MoMo / Airtel number, e.g. 0788123456");
+        return;
+      }
+      setError(null);
+      const id = buildInstantOrderId();
+      const orderCurrency: Currency = currency === "USD" ? "USD" : "RWF";
+      saveLocalOrder({
+        id,
+        items: [
+          {
+            productId: product.id,
+            title: product.title,
+            image: product.images[0] ?? null,
+            priceAmount: previewAgreed,
+            currency: orderCurrency,
+            quantity: 1,
+            note: requestNote.trim() || undefined,
+          },
+        ],
+        subtotal: previewAgreed,
+        deliveryFee,
+        total: totalPaid,
+        currency: orderCurrency,
+        buyerName: user.name,
+        buyerPhone: phone.trim() || user.phone || "Mobile Money",
+        deliveryAddress: deliveryAddress.trim() || "Kigali, Rwanda",
+        paymentMethod: isRWF ? "momo" : "card",
+        status: product.productType === "made_to_order" ? "in_production" : "confirmed",
+        createdAt: new Date().toISOString(),
+      });
+      setLocalOrderId(id);
+      setPhase("success");
+      return;
+    }
+
     if (isRTS) {
       // Ready-to-ship: full pay only, no phone, no customization questions.
       setPaymentPlan("full");
@@ -203,8 +258,6 @@ function CheckoutBody({
     setError(null);
     try {
       const preparedImageKeys: Record<string, string> = {};
-      // Upload reference + image-answer files first so their media keys become
-      // the response values / referenceImageUrl.
       const uploadTasks: Array<{ keyResult: (key: string) => void; file: File }> = [];
       if (refImageFile) {
         uploadTasks.push({
@@ -263,6 +316,7 @@ function CheckoutBody({
 
   const retry = () => {
     setOrder(null);
+    setLocalOrderId(null);
     setPhase("start");
     setError(null);
   };
@@ -334,6 +388,10 @@ function CheckoutBody({
                 <Link href={`/orders/${order.id}`} className="btn btn-primary w-full">
                   Track your order
                 </Link>
+              ) : phase === "success" && localOrderId ? (
+                <Link href="/orders" className="btn btn-primary w-full">
+                  View my orders
+                </Link>
               ) : (
                 <button type="button" onClick={retry} className="btn btn-primary w-full">
                   Try again
@@ -358,6 +416,7 @@ function CheckoutBody({
                 alt={product.title}
                 width={56}
                 height={56}
+                unoptimized={isInlineMedia(mediaUrl(product.images[0]))}
                 className="size-14 rounded-xl object-cover"
               />
               ) : (
@@ -373,7 +432,7 @@ function CheckoutBody({
                   {product.title}
                 </Link>
                 <p className="mt-0.5 text-xs text-muted">
-                  {isRTS ? "Ready to ship to you" : `Reserved for ${user.displayName ?? "you"}`}
+                  {isRTS ? "Ready to ship to you" : `Reserved for ${user.name}`}
                 </p>
                 {product.productionTimeDays > 0 && (
                   <p className="mt-0.5 text-xs text-muted">Made to order · ~{product.productionTimeDays} days</p>
@@ -576,27 +635,44 @@ function CheckoutBody({
                     <p className="text-xs text-muted">MTN MoMo or Airtel Money</p>
                   </div>
                 </div>
-                <div className="mt-4">
-                  <label htmlFor="phone" className="field-label">
-                    Mobile money number
-                  </label>
-                  <input
-                    id="phone"
-                    type="tel"
-                    inputMode="numeric"
-                    value={phone}
-                    onChange={(event) => setPhone(event.target.value)}
-                    placeholder="e.g. 0788123456"
-                    className="field w-full"
-                  />
-                  <p className="mt-2 text-xs text-muted">
-                    We&apos;ll send a payment request to this number. Approve it on your phone.
-                  </p>
+                <div className="mt-4 space-y-3">
+                  <div>
+                    <label htmlFor="phone" className="field-label">
+                      Mobile money number
+                    </label>
+                    <input
+                      id="phone"
+                      type="tel"
+                      inputMode="numeric"
+                      value={phone}
+                      onChange={(event) => setPhone(event.target.value)}
+                      placeholder="e.g. 0788123456"
+                      className="field w-full"
+                    />
+                    <p className="mt-1.5 text-xs text-muted">
+                      We&apos;ll send a payment request to this number. Approve it on your phone.
+                    </p>
+                  </div>
+                  {(!firebaseUser || productId?.startsWith("local-") || productId?.startsWith("demo-")) && (
+                    <div>
+                      <label htmlFor="checkout-address" className="field-label">
+                        Delivery address (optional)
+                      </label>
+                      <input
+                        id="checkout-address"
+                        type="text"
+                        value={deliveryAddress}
+                        onChange={(event) => setDeliveryAddress(event.target.value)}
+                        placeholder="e.g. Kimihurura, Kigali"
+                        className="field w-full"
+                      />
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={startPayment}
-                  className="btn btn-primary mt-4 w-full"
+                  className="btn btn-primary mt-4 min-h-[46px] w-full"
                 >
                   Pay {formatPrice(payableNow, currency)}
                 </button>

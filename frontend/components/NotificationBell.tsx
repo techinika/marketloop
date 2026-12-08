@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { User as FirebaseUser } from "firebase/auth";
 
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
+import { getLocalOrders } from "@/lib/localMarket";
 import {
   fetchNotifications,
   markAllNotificationsRead,
@@ -13,6 +13,7 @@ import {
 import type { Notification } from "@/types";
 
 const POLL_MS = 30_000;
+const LOCAL_READ_KEY = "handi_local_notif_read_v1";
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString("en-US", {
@@ -23,13 +24,32 @@ function formatTime(iso: string): string {
   });
 }
 
+function getReadIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(LOCAL_READ_KEY);
+    return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveReadIds(ids: Set<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_READ_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function BellIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       className="size-5"
@@ -41,32 +61,47 @@ function BellIcon() {
   );
 }
 
-/** Header bell: unread badge, ~30s + focus polling, dropdown with mark-read navigation. */
+/** Header bell: unread badge, visibility-aware polling, dropdown with mark-read navigation. */
 export function NotificationBell() {
-  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const { user, firebaseUser } = useSession();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [open, setOpen] = useState(false);
   const router = useRouter();
-  const userRef = useRef(user);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    userRef.current = user;
+  const loadLocalNotifications = useCallback((): Notification[] => {
+    const readIds = getReadIds();
+    return getLocalOrders()
+      .slice(0, 6)
+      .map((order) => ({
+        id: `local-${order.id}`,
+        userId: user?.uid ?? "local",
+        type: "order_paid",
+        title:
+          order.status === "delivered"
+            ? `Order ${order.id} delivered`
+            : `Order ${order.id} in escrow`,
+        message: `${order.items[0]?.title ?? "Handcraft"} · ${order.status === "delivered" ? "Payment released" : "Protected by escrow"}`,
+        isRead: readIds.has(`local-${order.id}`),
+        createdAt: order.createdAt,
+        relatedOrderId: order.id,
+        relatedProductId: null,
+      }));
   }, [user]);
 
   const refresh = useCallback(async () => {
-    if (!userRef.current) return;
+    if (!user) return;
+    if (!firebaseUser) {
+      setNotifications(loadLocalNotifications());
+      return;
+    }
     try {
       const data = await fetchNotifications();
       setNotifications(data.notifications);
     } catch {
-      // Poll failures are silent; the next poll retries.
+      setNotifications(loadLocalNotifications());
     }
-  }, []);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => setUser(nextUser));
-  }, []);
+  }, [user, firebaseUser, loadLocalNotifications]);
 
   useEffect(() => {
     const run = async () => {
@@ -78,12 +113,21 @@ export function NotificationBell() {
       await refresh();
     };
     void run();
-    const interval = setInterval(refresh, POLL_MS);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
+    }, POLL_MS);
     const onFocus = () => void refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [user, refresh]);
 
@@ -104,30 +148,45 @@ export function NotificationBell() {
 
   const handleOpenItem = async (notification: Notification) => {
     if (!notification.isRead) {
-      try {
-        await markNotificationRead(notification.id);
-      } catch {
-        // Keep the item unread on failure.
+      if (notification.id.startsWith("local-")) {
+        const readIds = getReadIds();
+        readIds.add(notification.id);
+        saveReadIds(readIds);
+      } else {
+        try {
+          await markNotificationRead(notification.id);
+        } catch {
+          // Non-fatal
+        }
       }
       setNotifications((prev) =>
         prev.map((n) => (n.id === notification.id ? { ...n, isRead: true } : n)),
       );
     }
     setOpen(false);
-    const target = notification.relatedOrderId
-      ? `/orders/${notification.relatedOrderId}`
-      : notification.relatedProductId
-        ? `/product/${notification.relatedProductId}`
-        : null;
+    const target = notification.id.startsWith("local-")
+      ? "/orders"
+      : notification.relatedOrderId
+        ? `/orders/${notification.relatedOrderId}`
+        : notification.relatedProductId
+          ? `/product/${notification.relatedProductId}`
+          : null;
     if (target) router.push(target);
   };
 
   const handleMarkAll = async () => {
-    try {
-      await markAllNotificationsRead();
-    } catch {
-      // Non-fatal; local state still clears the badge.
+    if (firebaseUser) {
+      try {
+        await markAllNotificationsRead();
+      } catch {
+        // Non-fatal; local state still clears the badge.
+      }
     }
+    const readIds = getReadIds();
+    for (const n of notifications) {
+      if (n.id.startsWith("local-")) readIds.add(n.id);
+    }
+    saveReadIds(readIds);
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
@@ -141,18 +200,18 @@ export function NotificationBell() {
         type="button"
         aria-label={unread > 0 ? `${unread} unread notifications` : "Notifications"}
         onClick={() => setOpen((prev) => !prev)}
-        className="relative flex size-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface hover:text-foreground"
+        className="relative flex size-11 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
       >
         <BellIcon />
         {unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-4 text-white">
-            {unread > 99 ? "99+" : unread}
+          <span className="tabular-nums-price absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
+            {unread > 9 ? "9+" : unread}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-2 w-80 overflow-hidden rounded-card bg-surface shadow-lifted ring-1 ring-border">
+        <div className="absolute right-0 top-full z-40 mt-2 w-80 overflow-hidden rounded-card bg-surface shadow-lifted ring-1 ring-border">
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
             <p className="text-sm font-semibold text-foreground">Notifications</p>
             {notifications.some((n) => !n.isRead) && (

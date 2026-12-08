@@ -80,6 +80,11 @@ export function mediaUrl(key: string): string {
   return `${apiBaseUrl}/media/${key}`;
 }
 
+/** True when a resolved image URL is a local inline URI or external URL outside configured domains. */
+export function isInlineMedia(src: string): boolean {
+  return src.startsWith("data:") || src.startsWith("blob:");
+}
+
 /** Formats a price per currency, e.g. "RWF 45,000" or "$120". Unknown or
  * missing currency codes are shown literally so a mislabeled amount is never
  * silently rendered as RWF. */

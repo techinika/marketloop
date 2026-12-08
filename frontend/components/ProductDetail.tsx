@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { categoryToSlug } from "@/lib/categoryMeta";
 import {
   fetchMyBid,
@@ -230,6 +230,7 @@ export function ProductDetail({
                 fill
                 sizes="(max-width: 1024px) 100vw, 55vw"
                 priority
+                unoptimized={isInlineMedia(mediaUrl(image))}
                 className="object-cover"
               />
             ) : (
@@ -240,22 +241,32 @@ export function ProductDetail({
           </div>
           {product.images.length > 1 && (
             <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
-              {product.images.map((key, index) => (
-                <button
-                  key={`${key}-${index}`}
-                  type="button"
-                  onClick={() => setSelectedImage(index)}
-                  aria-label={`View image ${index + 1}`}
-                  className={cn(
-                    "relative size-16 shrink-0 overflow-hidden rounded-lg border-2 transition-opacity",
-                    index === selectedImage
-                      ? "border-accent opacity-100"
-                      : "border-border opacity-70 hover:opacity-100",
-                  )}
-                >
-                  <Image src={mediaUrl(key)} alt="" fill sizes="64px" className="object-cover" />
-                </button>
-              ))}
+              {product.images.map((key, index) => {
+                const thumbSrc = mediaUrl(key);
+                return (
+                  <button
+                    key={`${key}-${index}`}
+                    type="button"
+                    onClick={() => setSelectedImage(index)}
+                    aria-label={`View image ${index + 1}`}
+                    className={cn(
+                      "relative size-16 shrink-0 overflow-hidden rounded-lg border-2 transition-opacity",
+                      index === selectedImage
+                        ? "border-accent opacity-100"
+                        : "border-border opacity-70 hover:opacity-100",
+                    )}
+                  >
+                    <Image
+                      src={thumbSrc}
+                      alt=""
+                      fill
+                      unoptimized={isInlineMedia(thumbSrc)}
+                      sizes="64px"
+                      className="object-cover"
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
           {product.videoUrl && (
@@ -296,7 +307,7 @@ export function ProductDetail({
               <div className="flex flex-col gap-3">
                 <p className="text-sm text-secondary">This is your craft listing.</p>
                 <div className="flex flex-wrap gap-2.5">
-                  <Link href="/sell/my-listings" className="btn btn-primary flex-1">
+                  <Link href="/dashboard?tab=products" className="btn btn-primary flex-1">
                     Manage listing
                   </Link>
                   {product.isBiddingEnabled && (
@@ -501,12 +512,13 @@ export function ProductDetail({
             className="card-interactive flex items-center gap-3.5 p-4"
           >
             {artisan.photoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
+              <Image
                 src={artisan.photoUrl}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="size-11 rounded-full border border-border object-cover"
+                alt={artisan.name}
+                width={44}
+                height={44}
+                unoptimized={isInlineMedia(artisan.photoUrl)}
+                className="size-11 shrink-0 rounded-full border border-border object-cover"
               />
             ) : (
               <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent-strong">

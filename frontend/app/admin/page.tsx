@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 
 import { formatPrice } from "@/lib/publicApi";
@@ -17,8 +18,12 @@ import {
 } from "@/lib/reports";
 import type { AdminOrderRow, AdminStats, AdminUserRow } from "@/types";
 import { cn } from "@/lib/cn";
-import { RevenueBarChart } from "@/components/RevenueBarChart";
 import { useToast } from "@/components/ui/Toast";
+
+const RevenueBarChart = dynamic(
+  () => import("@/components/RevenueBarChart").then((m) => m.RevenueBarChart),
+  { ssr: false, loading: () => <div className="skeleton h-40 w-full rounded-xl" /> },
+);
 
 type OrderFilter = "all" | "held" | "released" | "refund_requested";
 
@@ -250,7 +255,35 @@ export default function AdminOverviewPage() {
           </Link>
         </div>
 
-        <div className="overflow-x-auto">
+        <ul className="divide-y divide-border md:hidden">
+          {report.artisans.map((artisan) => (
+            <li key={`ma-${artisan.uid}`} className="space-y-2 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <Link
+                    href={`/artisan/${artisan.uid}`}
+                    className="block truncate text-sm font-medium text-foreground hover:underline"
+                  >
+                    {artisan.name}
+                  </Link>
+                  <p className="text-xs text-muted">
+                    {artisan.region} · {artisan.verified ? "Verified studio" : "Pending verification"}
+                    {artisan.rating ? ` · ★ ${artisan.rating.toFixed(1)}` : ""}
+                  </p>
+                </div>
+                <span className="tabular-nums-price shrink-0 text-sm font-semibold text-foreground">
+                  {formatPrice(artisan.netRwf, "RWF")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>{artisan.activeListings} crafts · {artisan.ordersCount} orders</span>
+                <span>Gross {formatPrice(artisan.grossRwf, "RWF")}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-border bg-background text-xs font-medium text-muted">
               <tr>
@@ -350,73 +383,124 @@ export default function AdminOverviewPage() {
             No orders match this filter.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left text-sm">
-              <thead className="border-b border-border bg-background text-xs font-medium text-muted">
-                <tr>
-                  <th className="px-6 py-3">Order</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Craft</th>
-                  <th className="px-4 py-3">Artisan</th>
-                  <th className="px-4 py-3">Buyer</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3">Escrow</th>
-                  <th className="px-6 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filteredOrders.map((order) => {
-                  const statusMeta = escrowText(order.escrowStatus);
-                  return (
-                    <tr key={`${order.id}-${order.productId}`} className="transition-colors hover:bg-surface-muted/60">
-                      <td className="tabular-nums-price px-6 py-3 font-mono text-xs text-secondary">
-                        {order.id}
-                      </td>
-                      <td className="tabular-nums-price px-4 py-3 text-xs text-muted">
-                        {formatDate(order.createdAt)}
-                      </td>
-                      <td className="px-4 py-3">
+          <>
+            <ul className="divide-y divide-border md:hidden">
+              {filteredOrders.map((order) => {
+                const statusMeta = escrowText(order.escrowStatus);
+                return (
+                  <li key={`mo-${order.id}-${order.productId}`} className="space-y-2 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
                         <Link
                           href={`/product/${order.productId}`}
-                          className="font-medium text-foreground hover:underline"
+                          className="block truncate text-sm font-medium text-foreground hover:underline"
                         >
                           {order.productTitle}
                         </Link>
-                      </td>
-                      <td className="px-4 py-3 text-secondary">{order.artisanName}</td>
-                      <td className="px-4 py-3 text-secondary">{order.buyerName}</td>
-                      <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
-                        {formatPrice(order.amount, order.currency)}
-                      </td>
-                      <td className={cn("px-4 py-3 text-xs font-medium", statusMeta.cls)}>
+                        <p className="mt-0.5 text-xs text-muted">
+                          {order.artisanName} → {order.buyerName} · {formatDate(order.createdAt)}
+                        </p>
+                      </div>
+                      <span className={cn("shrink-0 text-xs font-medium", statusMeta.cls)}>
                         {statusMeta.label}
-                      </td>
-                      <td className="px-6 py-3 text-right">
-                        {order.source === "local" && order.escrowStatus === "held" ? (
-                          <button
-                            type="button"
-                            onClick={() => handleReleaseLocal(order.id)}
-                            className="text-xs font-medium text-accent hover:underline"
-                          >
-                            Release escrow
-                          </button>
-                        ) : order.source === "api" ? (
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="tabular-nums-price font-semibold text-foreground">
+                        {formatPrice(order.amount, order.currency)}
+                      </span>
+                      {order.source === "local" && order.escrowStatus === "held" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleReleaseLocal(order.id)}
+                          className="min-h-[36px] font-medium text-accent hover:underline"
+                        >
+                          Release escrow
+                        </button>
+                      ) : order.source === "api" ? (
+                        <Link
+                          href={`/admin/orders/${order.id}`}
+                          className="min-h-[36px] inline-flex items-center font-medium text-accent hover:underline"
+                        >
+                          Inspect
+                        </Link>
+                      ) : (
+                        <span className="font-mono text-muted">{order.id}</span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[860px] text-left text-sm">
+                <thead className="border-b border-border bg-background text-xs font-medium text-muted">
+                  <tr>
+                    <th className="px-6 py-3">Order</th>
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3">Craft</th>
+                    <th className="px-4 py-3">Artisan</th>
+                    <th className="px-4 py-3">Buyer</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                    <th className="px-4 py-3">Escrow</th>
+                    <th className="px-6 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {filteredOrders.map((order) => {
+                    const statusMeta = escrowText(order.escrowStatus);
+                    return (
+                      <tr key={`${order.id}-${order.productId}`} className="transition-colors hover:bg-surface-muted/60">
+                        <td className="tabular-nums-price px-6 py-3 font-mono text-xs text-secondary">
+                          {order.id}
+                        </td>
+                        <td className="tabular-nums-price px-4 py-3 text-xs text-muted">
+                          {formatDate(order.createdAt)}
+                        </td>
+                        <td className="px-4 py-3">
                           <Link
-                            href={`/admin/orders/${order.id}`}
-                            className="text-xs font-medium text-accent hover:underline"
+                            href={`/product/${order.productId}`}
+                            className="font-medium text-foreground hover:underline"
                           >
-                            Inspect
+                            {order.productTitle}
                           </Link>
-                        ) : (
-                          <span className="text-xs text-muted">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className="px-4 py-3 text-secondary">{order.artisanName}</td>
+                        <td className="px-4 py-3 text-secondary">{order.buyerName}</td>
+                        <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
+                          {formatPrice(order.amount, order.currency)}
+                        </td>
+                        <td className={cn("px-4 py-3 text-xs font-medium", statusMeta.cls)}>
+                          {statusMeta.label}
+                        </td>
+                        <td className="px-6 py-3 text-right">
+                          {order.source === "local" && order.escrowStatus === "held" ? (
+                            <button
+                              type="button"
+                              onClick={() => handleReleaseLocal(order.id)}
+                              className="text-xs font-medium text-accent hover:underline"
+                            >
+                              Release escrow
+                            </button>
+                          ) : order.source === "api" ? (
+                            <Link
+                              href={`/admin/orders/${order.id}`}
+                              className="text-xs font-medium text-accent hover:underline"
+                            >
+                              Inspect
+                            </Link>
+                          ) : (
+                            <span className="text-xs text-muted">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

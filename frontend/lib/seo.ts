@@ -6,6 +6,12 @@ export interface Crumb {
   path: string;
 }
 
+/** Builds an absolute canonical URL from a root-relative path. */
+export function absoluteUrl(path: string): string {
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  return `${siteUrl}${path === "/" ? "" : path.startsWith("/") ? path : `/${path}`}`;
+}
+
 /** schema.org BreadcrumbList for a trail of crumbs (Home is added by callers). */
 export function breadcrumbSchema(crumbs: Crumb[]): Record<string, unknown> {
   return {
@@ -15,7 +21,7 @@ export function breadcrumbSchema(crumbs: Crumb[]): Record<string, unknown> {
       "@type": "ListItem",
       position: index + 1,
       name: crumb.name,
-      item: `${siteUrl}${crumb.path === "/" ? "" : crumb.path}`,
+      item: absoluteUrl(crumb.path),
     })),
   };
 }
@@ -29,6 +35,6 @@ export function organizationSchema(): Record<string, unknown> {
     url: siteUrl,
     logo: `${siteUrl}/icon.svg`,
     description:
-      "Handi is the marketplace for handmade Rwandan craft — baskets, Imigongo art, wood carvings and more, commissioned directly from the artisans who make them.",
+      "Handi connects buyers directly with African artisans for woven baskets, Imigongo art, wood carvings, and beadwork with escrow protection.",
   };
 }
