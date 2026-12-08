@@ -8,11 +8,7 @@ import { SellerInviteCard } from "@/components/SellerInviteCard";
 import { JsonLd } from "@/components/JsonLd";
 import { siteUrl } from "@/lib/env";
 import { fetchArtisans, fetchFeed } from "@/lib/products";
-import {
-  DUMMY_ARTISANS,
-  DUMMY_PRODUCTS,
-  withDummyProducts,
-} from "@/lib/dummyData";
+import type { ArtisanStorefront, Product } from "@/types";
 
 export const metadata: Metadata = {
   title: "Handi — African Handcrafts Direct From Artisans",
@@ -24,17 +20,17 @@ export const metadata: Metadata = {
 export const revalidate = 60;
 
 export default async function Home() {
-  let featuredProducts = DUMMY_PRODUCTS.slice(0, 9);
-  let artisans = DUMMY_ARTISANS;
+  let featuredProducts: Product[] = [];
+  let artisans: ArtisanStorefront[] = [];
   try {
     const [feed, realArtisans] = await Promise.all([
       fetchFeed({ sortBy: "newest", page: 1, pageSize: 9 }),
       fetchArtisans(3),
     ]);
-    featuredProducts = withDummyProducts(feed.products, DUMMY_PRODUCTS).slice(0, 9);
-    artisans = withDummyProducts(realArtisans, DUMMY_ARTISANS).slice(0, 3);
+    featuredProducts = feed.products.slice(0, 9);
+    artisans = realArtisans.slice(0, 3);
   } catch {
-    // Fall back to curated sample crafts when API is unavailable.
+    // Render cleanly with empty catalog when API is unreachable.
   }
 
   const websiteSchema = {

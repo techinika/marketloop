@@ -557,3 +557,56 @@ h6 {
   padding: 0.125rem 0 0.125rem 0.875rem;
   color: var(--color-secondary);
 }
+
+/* ---------------------------------------------------------------------------
+ * Editorial Print Styles — isolated multi-page invoices & reports
+ * ------------------------------------------------------------------------- */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #1c1917 !important;
+    height: auto !important;
+  }
+
+  body > *:not(#handi-print-portal) {
+    display: none !important;
+  }
+
+  #handi-print-portal {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  #handi-print-portal .print-hide {
+    display: none !important;
+  }
+
+  #handi-print-portal .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

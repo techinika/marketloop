@@ -18,8 +18,19 @@ import {
   respondCancellation,
   sendOrderMessage,
 } from "@/lib/orders";
-import { fetchProduct } from "@/lib/products";
-import type { CanConfirmResponse, Message, Order, OrderDetail, Product, ProductionStatus } from "@/types";
+import { fetchArtisanProfile, fetchProduct } from "@/lib/products";
+import { invoiceFromOrderDetail } from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
+import type {
+  ArtisanStorefront,
+  CanConfirmResponse,
+  Message,
+  Order,
+  OrderDetail,
+  Product,
+  ProductionStatus,
+} from "@/types";
 import { cn } from "@/lib/cn";
 import { useToast } from "@/components/ui/Toast";
 import { StepTracker } from "@/components/ui/StepTracker";
@@ -99,6 +110,8 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   const [orderId, setOrderId] = useState<string | null>(null);
   const [detail, setDetail] = useState<OrderDetail | null>(null);
   const [fullProduct, setFullProduct] = useState<Product | null>(null);
+  const [sellerStorefront, setSellerStorefront] = useState<ArtisanStorefront | null>(null);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -137,14 +150,16 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
       const data = await fetchOrder(orderId);
       setDetail(data);
       setError(null);
-      const [confirmRes, productRes] = await Promise.all([
+      const [confirmRes, productRes, storefrontRes] = await Promise.all([
         data.order.escrowStatus === "held"
           ? fetchCanConfirm(orderId).catch(() => null)
           : Promise.resolve(null),
         fetchProduct(data.order.productId).catch(() => null),
+        fetchArtisanProfile(data.order.artisanId).catch(() => null),
       ]);
       setCanConfirm(confirmRes);
       setFullProduct(productRes?.product ?? null);
+      setSellerStorefront(storefrontRes?.artisan ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load order");
     }
@@ -402,9 +417,18 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   return (
     <div className="container-page max-w-2xl py-10 pb-24 sm:py-14 lg:pb-14">
       <div className="card p-6 sm:p-8">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-          Order {order.id.slice(0, 8)}
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            Order {order.id.slice(0, 8)}
+          </h1>
+          <button
+            type="button"
+            onClick={() => setInvoiceOpen(true)}
+            className="btn btn-secondary min-h-[38px] px-3.5 text-xs"
+          >
+            View / Print Invoice
+          </button>
+        </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn("badge", meta.cls)}>{meta.label}</span>
@@ -935,6 +959,20 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
           </Link>
         </div>
       </div>
+
+      <DocumentModal
+        open={invoiceOpen}
+        title={`Invoice · Order ${order.id.slice(0, 8)}`}
+        onClose={() => setInvoiceOpen(false)}
+      >
+        <InvoiceSheet
+          invoice={invoiceFromOrderDetail(
+            detail,
+            sellerStorefront,
+            isArtisan ? "seller" : "buyer",
+          )}
+        />
+      </DocumentModal>
     </div>
   );
 }

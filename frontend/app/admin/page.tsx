@@ -16,6 +16,10 @@ import {
   downloadOrdersCsv,
   type ReportPeriod,
 } from "@/lib/reports";
+import { invoiceFromPlatformRecord, type InvoiceData } from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
+import { AdminReportSheet } from "@/components/documents/AdminReportDocument";
 import type { AdminOrderRow, AdminStats, AdminUserRow } from "@/types";
 import { cn } from "@/lib/cn";
 import { useToast } from "@/components/ui/Toast";
@@ -59,6 +63,8 @@ export default function AdminOverviewPage() {
   const [apiStats, setApiStats] = useState<AdminStats | null>(null);
   const [apiOrders, setApiOrders] = useState<AdminOrderRow[] | undefined>(undefined);
   const [apiUsers, setApiUsers] = useState<AdminUserRow[] | undefined>(undefined);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,6 +147,13 @@ export default function AdminOverviewPage() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => setReportModalOpen(true)}
+            className="btn btn-secondary min-h-[42px] px-4 text-sm"
+          >
+            Print / Save Report
+          </button>
           <button
             type="button"
             onClick={() => downloadOrdersCsv(`handi-platform-report-${period}.csv`, report.orders)}
@@ -409,24 +422,31 @@ export default function AdminOverviewPage() {
                       <span className="tabular-nums-price font-semibold text-foreground">
                         {formatPrice(order.amount, order.currency)}
                       </span>
-                      {order.source === "local" && order.escrowStatus === "held" ? (
+                      <div className="flex items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => handleReleaseLocal(order.id)}
-                          className="min-h-[36px] font-medium text-accent hover:underline"
+                          onClick={() => setActiveInvoice(invoiceFromPlatformRecord(order, "admin"))}
+                          className="min-h-[36px] font-medium text-secondary hover:text-foreground hover:underline"
                         >
-                          Release escrow
+                          Invoice
                         </button>
-                      ) : order.source === "api" ? (
-                        <Link
-                          href={`/admin/orders/${order.id}`}
-                          className="min-h-[36px] inline-flex items-center font-medium text-accent hover:underline"
-                        >
-                          Inspect
-                        </Link>
-                      ) : (
-                        <span className="font-mono text-muted">{order.id}</span>
-                      )}
+                        {order.source === "local" && order.escrowStatus === "held" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleReleaseLocal(order.id)}
+                            className="min-h-[36px] font-medium text-accent hover:underline"
+                          >
+                            Release escrow
+                          </button>
+                        ) : order.source === "api" ? (
+                          <Link
+                            href={`/admin/orders/${order.id}`}
+                            className="min-h-[36px] inline-flex items-center font-medium text-accent hover:underline"
+                          >
+                            Inspect
+                          </Link>
+                        ) : null}
+                      </div>
                     </div>
                   </li>
                 );
@@ -475,24 +495,31 @@ export default function AdminOverviewPage() {
                           {statusMeta.label}
                         </td>
                         <td className="px-6 py-3 text-right">
-                          {order.source === "local" && order.escrowStatus === "held" ? (
+                          <div className="inline-flex items-center gap-3">
                             <button
                               type="button"
-                              onClick={() => handleReleaseLocal(order.id)}
-                              className="text-xs font-medium text-accent hover:underline"
+                              onClick={() => setActiveInvoice(invoiceFromPlatformRecord(order, "admin"))}
+                              className="text-xs font-medium text-secondary hover:text-foreground hover:underline"
                             >
-                              Release escrow
+                              Invoice
                             </button>
-                          ) : order.source === "api" ? (
-                            <Link
-                              href={`/admin/orders/${order.id}`}
-                              className="text-xs font-medium text-accent hover:underline"
-                            >
-                              Inspect
-                            </Link>
-                          ) : (
-                            <span className="text-xs text-muted">—</span>
-                          )}
+                            {order.source === "local" && order.escrowStatus === "held" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleReleaseLocal(order.id)}
+                                className="text-xs font-medium text-accent hover:underline"
+                              >
+                                Release escrow
+                              </button>
+                            ) : order.source === "api" ? (
+                              <Link
+                                href={`/admin/orders/${order.id}`}
+                                className="text-xs font-medium text-accent hover:underline"
+                              >
+                                Inspect
+                              </Link>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -503,6 +530,22 @@ export default function AdminOverviewPage() {
           </>
         )}
       </section>
+
+      <DocumentModal
+        open={reportModalOpen}
+        title="Platform Performance & Escrow Report"
+        onClose={() => setReportModalOpen(false)}
+      >
+        <AdminReportSheet report={report} period={period} />
+      </DocumentModal>
+
+      <DocumentModal
+        open={Boolean(activeInvoice)}
+        title={activeInvoice ? `Invoice · ${activeInvoice.invoiceNumber}` : "Invoice"}
+        onClose={() => setActiveInvoice(null)}
+      >
+        {activeInvoice && <InvoiceSheet invoice={activeInvoice} />}
+      </DocumentModal>
     </div>
   );
 }

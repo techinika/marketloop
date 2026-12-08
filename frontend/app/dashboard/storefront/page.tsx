@@ -1,14 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 
 import { useSession } from "@/components/SessionContext";
+import { SellerBrandMark } from "@/components/BrandMark";
+import {
+  fileToDataUrl,
+  getLocalStorefrontProfile,
+  saveLocalStorefrontProfile,
+} from "@/lib/localMarket";
 import { fetchArtisanProfile, updateArtisanProfile } from "@/lib/products";
+import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
 import { useToast } from "@/components/ui/Toast";
 import { FieldSkeleton } from "@/components/ui/Skeleton";
-
-const STORE_PROFILE_KEY = "handi_storefront_profile_v1";
 
 const MAX_STORE_NAME = 60;
 const MAX_STORE_REGION = 60;
@@ -22,66 +27,104 @@ export default function StorefrontSettingsPage() {
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   const [storeName, setStoreName] = useState("");
+  const [artisanName, setArtisanName] = useState("");
   const [storeRegion, setStoreRegion] = useState("");
   const [storeBio, setStoreBio] = useState("");
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [specialties, setSpecialties] = useState<string[]>([]);
   const [specialtyDraft, setSpecialtyDraft] = useState("");
 
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    const run = async () => {
-      if (!firebaseUser) {
-        try {
-          const raw = window.localStorage.getItem(STORE_PROFILE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw) as {
-              storeName?: string;
-              storeRegion?: string;
-              storeBio?: string;
-              specialties?: string[];
-            };
-            setStoreName(parsed.storeName ?? user.name);
-            setStoreRegion(parsed.storeRegion ?? "Kigali, Rwanda");
-            setStoreBio(parsed.storeBio ?? "");
-            setSpecialties(parsed.specialties ?? []);
-            return;
-          }
-        } catch {
-          // Ignore storage error
-        }
-        setStoreName(user.name);
-        setStoreRegion("Kigali, Rwanda");
-        return;
-      }
+    const localStored = getLocalStorefrontProfile();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate storefront fields from active profile
+    setArtisanName(localStored?.artisanName ?? user.name);
 
-      setLoading(true);
-      try {
-        const profile = await fetchArtisanProfile(firebaseUser.uid);
+    if (!firebaseUser) {
+      setStoreName(localStored?.storeName ?? user.name);
+      setStoreRegion(localStored?.storeRegion ?? "Kigali, Rwanda");
+      setStoreBio(localStored?.storeBio ?? "");
+      setLogoUrl(localStored?.logoUrl ?? user.photoUrl ?? null);
+      setSpecialties(localStored?.specialties ?? []);
+      return;
+    }
+
+    setLoading(true);
+    void fetchArtisanProfile(firebaseUser.uid)
+      .then((profile) => {
         if (cancelled) return;
-        setStoreName(profile.artisan.storeName ?? "");
-        setStoreRegion(profile.artisan.storeRegion ?? "");
-        setStoreBio(profile.artisan.storeBio ?? "");
-        setSpecialties(profile.artisan.specialties ?? []);
-      } catch {
-        // Fallback smoothly if backend isn't reachable
-      } finally {
+        setStoreName(profile.artisan.storeName ?? localStored?.storeName ?? "");
+        setStoreRegion(profile.artisan.storeRegion ?? localStored?.storeRegion ?? "");
+        setStoreBio(profile.artisan.storeBio ?? localStored?.storeBio ?? "");
+        setLogoUrl(profile.artisan.photoUrl ?? localStored?.logoUrl ?? null);
+        setSpecialties(profile.artisan.specialties ?? localStored?.specialties ?? []);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (localStored) {
+          setStoreName(localStored.storeName ?? user.name);
+          setStoreRegion(localStored.storeRegion ?? "Kigali, Rwanda");
+          setStoreBio(localStored.storeBio ?? "");
+          setLogoUrl(localStored.logoUrl ?? null);
+          setSpecialties(localStored.specialties ?? []);
+        }
+      })
+      .finally(() => {
         if (!cancelled) setLoading(false);
-      }
-    };
-    void run();
+      });
+
     return () => {
       cancelled = true;
     };
   }, [user, firebaseUser]);
 
+  const handleLogoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingLogo(true);
+    try {
+      const prepared = await prepareImageFile(file);
+      if (firebaseUser) {
+        try {
+          const [presign] = await presignUploads([prepared]);
+          if (presign) {
+            await uploadToPresignedUrl(presign, prepared);
+            setLogoUrl(presign.key);
+            toast({ title: "Studio logo uploaded" });
+            return;
+          }
+        } catch {
+          // Fall back to inline data URL below when presign isn't configured
+        }
+      }
+      const dataUrl = await fileToDataUrl(prepared);
+      setLogoUrl(dataUrl);
+      toast({ title: "Studio logo selected" });
+    } catch (err) {
+      toast({
+        title: "Could not load logo",
+        description: err instanceof Error ? err.message : "Try a PNG or JPG under 5MB.",
+        variant: "error",
+      });
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
   const addSpecialty = () => {
     const value = specialtyDraft.trim();
     if (!value) return;
     if (value.length > MAX_SPECIALTY_LEN) {
-      toast({ title: "Specialty is too long", description: `Keep each specialty under ${MAX_SPECIALTY_LEN} characters.`, variant: "error" });
+      toast({
+        title: "Specialty is too long",
+        description: `Keep each specialty under ${MAX_SPECIALTY_LEN} characters.`,
+        variant: "error",
+      });
       return;
     }
     if (specialties.some((s) => s.toLowerCase() === value.toLowerCase())) {
@@ -89,7 +132,11 @@ export default function StorefrontSettingsPage() {
       return;
     }
     if (specialties.length >= MAX_SPECIALTIES) {
-      toast({ title: "That's the limit", description: `You can add up to ${MAX_SPECIALTIES} specialties.`, variant: "error" });
+      toast({
+        title: "That's the limit",
+        description: `You can add up to ${MAX_SPECIALTIES} specialties.`,
+        variant: "error",
+      });
       return;
     }
     setSpecialties((prev) => [...prev, value]);
@@ -103,27 +150,37 @@ export default function StorefrontSettingsPage() {
   const handleSave = async () => {
     setSaving(true);
     try {
+      saveLocalStorefrontProfile({
+        storeName: storeName.trim(),
+        artisanName: artisanName.trim() || user?.name,
+        storeRegion: storeRegion.trim(),
+        storeBio: storeBio.trim(),
+        logoUrl,
+        specialties,
+      });
+
       if (firebaseUser) {
+        const canSendPhoto =
+          logoUrl === null ||
+          !logoUrl.startsWith("data:");
         await updateArtisanProfile({
           storeName: storeName.trim() || null,
           storeRegion: storeRegion.trim() || null,
           storeBio: storeBio.trim() || null,
           specialties,
+          ...(canSendPhoto ? { photoUrl: logoUrl } : {}),
         });
-      } else {
-        window.localStorage.setItem(
-          STORE_PROFILE_KEY,
-          JSON.stringify({
-            storeName: storeName.trim(),
-            storeRegion: storeRegion.trim(),
-            storeBio: storeBio.trim(),
-            specialties,
-          }),
-        );
       }
-      toast({ title: "Storefront updated", description: "Your public shop page now reflects these details." });
+      toast({
+        title: "Storefront updated",
+        description: "Your studio brand, logo, and name now appear on your shop and invoices.",
+      });
     } catch (err) {
-      toast({ title: "Couldn't save", description: err instanceof Error ? err.message : "Please try again.", variant: "error" });
+      toast({
+        title: "Couldn't save",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "error",
+      });
     } finally {
       setSaving(false);
     }
@@ -133,9 +190,9 @@ export default function StorefrontSettingsPage() {
     <div className="max-w-4xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
         <div>
-          <h1 className="heading text-2xl text-foreground sm:text-3xl">Storefront Profile</h1>
+          <h1 className="heading text-2xl text-foreground sm:text-3xl">Storefront &amp; Brand</h1>
           <p className="mt-1 text-sm text-muted">
-            How buyers see your shop. Changes appear on your public artisan page.
+            Your studio name, logo, and story appear on your public page, reports, and every customer invoice.
           </p>
         </div>
         <Link href={`/artisan/${user?.uid ?? "local-studio"}`} className="btn btn-secondary">
@@ -146,16 +203,51 @@ export default function StorefrontSettingsPage() {
       <div className="grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <div className="flex flex-col gap-6">
           <section className="card p-6">
-            <p className="text-sm font-medium text-foreground">Shop identity</p>
+            <p className="text-sm font-medium text-foreground">Studio logo &amp; invoice stamp</p>
+            <p className="mt-1 text-xs text-muted">
+              Shown next to Handi&apos;s mark on all invoices, receipts, and studio statements.
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-background p-4">
+              <SellerBrandMark
+                storeName={storeName || user?.name || "Your Craft Studio"}
+                artisanName={artisanName || user?.name || ""}
+                logoUrl={logoUrl}
+                region={storeRegion || "Kigali, Rwanda"}
+                size="lg"
+              />
+              <div className="flex items-center gap-2">
+                <label className="btn btn-secondary min-h-[40px] cursor-pointer px-3.5 text-xs">
+                  {uploadingLogo ? "Uploading..." : logoUrl ? "Change logo" : "Upload logo"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="sr-only"
+                    onChange={(e) => void handleLogoChange(e)}
+                    disabled={uploadingLogo}
+                  />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLogoUrl(null)}
+                    className="btn btn-danger-ghost min-h-[40px] px-3 text-xs"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+
             {loading ? (
-              <div className="mt-4 space-y-4">
+              <div className="mt-5 space-y-4">
                 <FieldSkeleton />
                 <FieldSkeleton />
               </div>
             ) : (
-              <div className="mt-4 flex flex-col gap-4">
+              <div className="mt-5 flex flex-col gap-4">
                 <label className="flex flex-col gap-1.5">
-                  <span className="field-label">Store name</span>
+                  <span className="field-label">Brand / store name</span>
                   <input
                     type="text"
                     value={storeName}
@@ -168,6 +260,19 @@ export default function StorefrontSettingsPage() {
                     Leave blank to use your account name. {MAX_STORE_NAME - storeName.length} characters left.
                   </span>
                 </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="field-label">Lead artisan / maker name</span>
+                  <input
+                    type="text"
+                    value={artisanName}
+                    maxLength={MAX_STORE_NAME}
+                    onChange={(e) => setArtisanName(e.target.value)}
+                    placeholder="e.g. Aline Mukamana"
+                    className="field w-full"
+                  />
+                </label>
+
                 <label className="flex flex-col gap-1.5">
                   <span className="field-label">Region</span>
                   <input
@@ -185,7 +290,9 @@ export default function StorefrontSettingsPage() {
 
           <section className="card p-6">
             <p className="text-sm font-medium text-foreground">Your story</p>
-            <p className="mt-1 text-xs text-muted">Tell buyers about your craft, your workshop and what makes it special.</p>
+            <p className="mt-1 text-xs text-muted">
+              Tell buyers about your craft, your workshop and what makes it special.
+            </p>
             <textarea
               value={storeBio}
               maxLength={MAX_BIO}
@@ -252,7 +359,12 @@ export default function StorefrontSettingsPage() {
           </section>
 
           <div className="flex justify-end">
-            <button type="button" onClick={handleSave} disabled={saving || loading} className="btn btn-primary">
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving || loading || uploadingLogo}
+              className="btn btn-primary"
+            >
               {saving ? "Saving..." : "Save storefront"}
             </button>
           </div>
@@ -263,15 +375,15 @@ export default function StorefrontSettingsPage() {
           <ul className="mt-3 flex flex-col gap-3 text-sm leading-6 text-secondary">
             <li className="flex gap-2">
               <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+              Upload a clean studio mark — it prints on every buyer invoice.
+            </li>
+            <li className="flex gap-2">
+              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
               Use a clear store name buyers will remember.
             </li>
             <li className="flex gap-2">
               <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
               Mention your region so local buyers can find nearby makers.
-            </li>
-            <li className="flex gap-2">
-              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-              Keep the story short and personal — what you make and why.
             </li>
             <li className="flex gap-2">
               <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />

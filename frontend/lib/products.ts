@@ -1,7 +1,6 @@
 import { apiFetch } from "@/lib/api";
 import { ApiError, publicFetch } from "@/lib/publicApi";
-import { DUMMY_PRODUCTS, dummyArtisan } from "@/lib/dummyData";
-import { getLocalListings, updateLocalListing } from "@/lib/localMarket";
+import { getLocalListings, getLocalStorefrontProfile, updateLocalListing } from "@/lib/localMarket";
 import type {
   ArtisanProfile,
   ArtisanStorefront,
@@ -84,14 +83,8 @@ export async function createProduct(input: ProductInput): Promise<Product> {
   return res.product;
 }
 
-function allFallbackProducts(): Product[] {
-  const local = getLocalListings().filter((p) => p.status !== "removed");
-  const seen = new Set(local.map((p) => p.id));
-  return [...local, ...DUMMY_PRODUCTS.filter((p) => !seen.has(p.id))];
-}
-
-function filterDummyFeed(filters: FeedFilters): ProductFeed {
-  let items = allFallbackProducts();
+function filterLocalFeed(filters: FeedFilters): ProductFeed {
+  let items = getLocalListings().filter((p) => p.status !== "removed");
   if (filters.category) {
     items = items.filter((p) => p.category === filters.category);
   }
@@ -168,10 +161,19 @@ export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed>
   params.set("pageSize", String(filters.pageSize ?? 20));
   const qs = params.toString();
   try {
-    return await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`);
+    const apiFeed = await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`);
+    const localFeed = filters.page === undefined || filters.page === 1 ? filterLocalFeed(filters) : null;
+    if (!localFeed || localFeed.products.length === 0) {
+      return apiFeed;
+    }
+    const seen = new Set(apiFeed.products.map((p) => p.id));
+    return {
+      ...apiFeed,
+      products: [...localFeed.products.filter((p) => !seen.has(p.id)), ...apiFeed.products],
+    };
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    return filterDummyFeed(filters);
+    return filterLocalFeed(filters);
   }
 }
 
@@ -196,6 +198,7 @@ export interface ArtisanProfileInput {
   storeName?: string | null;
   storeBio?: string | null;
   storeRegion?: string | null;
+  photoUrl?: string | null;
   specialties?: string[];
 }
 
@@ -212,14 +215,15 @@ export async function updateArtisanProfile(
 
 /** Public product detail + artisan summary. */
 export async function fetchProduct(id: string): Promise<ProductDetail> {
-  const localProduct = getLocalListings().find((p) => p.id === id);
+  const localProduct = getLocalListings().find((p) => p.id === id && p.status !== "removed");
   if (localProduct) {
+    const profile = getLocalStorefrontProfile();
     return {
       product: localProduct,
       artisan: {
         uid: localProduct.artisanId,
-        name: localProduct.region ? `Artisan Studio · ${localProduct.region}` : "Your Studio",
-        photoUrl: null,
+        name: profile?.storeName?.trim() || (localProduct.region ? `Artisan Studio · ${localProduct.region}` : "Artisan Studio"),
+        photoUrl: profile?.logoUrl ?? null,
         avgRating: 5.0,
         ratingCount: 1,
         verificationStatus: "verified",
@@ -227,29 +231,7 @@ export async function fetchProduct(id: string): Promise<ProductDetail> {
       },
     };
   }
-  try {
-    return await publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`);
-  } catch (err) {
-    if (!(err instanceof ApiError)) {
-      const demoProduct = DUMMY_PRODUCTS.find((p) => p.id === id);
-      if (demoProduct) {
-        const artisan = dummyArtisan(demoProduct.artisanId);
-        return {
-          product: demoProduct,
-          artisan: {
-            uid: artisan?.uid ?? demoProduct.artisanId,
-            name: artisan?.storeName ?? artisan?.name ?? "African Artisan",
-            photoUrl: artisan?.photoUrl ?? null,
-            avgRating: artisan?.avgRating ?? null,
-            ratingCount: artisan?.ratingCount ?? 0,
-            verificationStatus: artisan?.isVerifiedSeller ? "verified" : "unverified",
-            phoneVerified: artisan?.isVerifiedSeller ?? false,
-          },
-        };
-      }
-    }
-    throw err;
-  }
+  return publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`);
 }
 
 /** Public bid summary (count + highest). */
@@ -258,17 +240,7 @@ export async function fetchBidSummary(productId: string): Promise<BidSummary> {
   if (localProduct) {
     return { bidCount: 0, highestBid: null, currency: localProduct.priceCurrency };
   }
-  try {
-    return await publicFetch<BidSummary>(`/products/${encodeURIComponent(productId)}/bids`);
-  } catch (err) {
-    if (!(err instanceof ApiError)) {
-      const demoProduct = DUMMY_PRODUCTS.find((p) => p.id === productId);
-      if (demoProduct) {
-        return { bidCount: 0, highestBid: null, currency: demoProduct.priceCurrency };
-      }
-    }
-    throw err;
-  }
+  return publicFetch<BidSummary>(`/products/${encodeURIComponent(productId)}/bids`);
 }
 
 /** Creates or updates the caller's active bid. */

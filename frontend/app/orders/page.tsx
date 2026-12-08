@@ -10,6 +10,9 @@ import {
   type LocalOrder,
 } from "@/lib/localMarket";
 import { fetchMyOrders } from "@/lib/orders";
+import { invoiceFromLocalOrder, type InvoiceData } from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import { useSession } from "@/components/SessionContext";
 import type { DashboardOrder } from "@/types";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -31,6 +34,7 @@ export default function BuyerOrdersPage() {
   const [localOrders, setLocalOrders] = useState<LocalOrder[]>([]);
   const [apiOrders, setApiOrders] = useState<DashboardOrder[]>([]);
   const [loadingApi, setLoadingApi] = useState(false);
+  const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate bag orders from localStorage
@@ -173,17 +177,24 @@ export default function BuyerOrdersPage() {
                 ))}
               </ul>
 
-              {order.status !== "delivered" && (
-                <div className="mt-4 flex justify-end border-t border-border pt-3.5">
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-border pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveInvoice(invoiceFromLocalOrder(order, "buyer"))}
+                  className="btn btn-secondary min-h-[42px] px-4 text-xs"
+                >
+                  Invoice
+                </button>
+                {order.status !== "delivered" && (
                   <button
                     type="button"
                     onClick={() => handleConfirmDelivery(order.id)}
-                    className="btn btn-primary min-h-[44px] px-4 text-xs"
+                    className="btn btn-primary min-h-[42px] px-4 text-xs"
                   >
                     Confirm delivery &amp; release payment
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </li>
           ))}
 
@@ -209,6 +220,14 @@ export default function BuyerOrdersPage() {
           ))}
         </ul>
       )}
+
+      <DocumentModal
+        open={Boolean(activeInvoice)}
+        title={activeInvoice ? `Invoice · ${activeInvoice.invoiceNumber}` : "Invoice"}
+        onClose={() => setActiveInvoice(null)}
+      >
+        {activeInvoice && <InvoiceSheet invoice={activeInvoice} />}
+      </DocumentModal>
     </div>
   );
 }

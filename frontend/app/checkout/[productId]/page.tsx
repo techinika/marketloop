@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
-import { saveLocalOrder } from "@/lib/localMarket";
+import { getLocalStorefrontProfile, saveLocalOrder } from "@/lib/localMarket";
 import { createOrder, fetchOrder } from "@/lib/orders";
 import { fetchProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
@@ -179,7 +179,7 @@ function CheckoutBody({
     if (!user || !productId || !product) return;
 
     const useInstantFallback =
-      !firebaseUser || productId.startsWith("local-") || productId.startsWith("demo-");
+      !firebaseUser || productId.startsWith("local-");
 
     if (useInstantFallback) {
       if (isRWF && !PHONE_RE.test(phone.trim())) {
@@ -189,8 +189,26 @@ function CheckoutBody({
       setError(null);
       const id = buildInstantOrderId();
       const orderCurrency: Currency = currency === "USD" ? "USD" : "RWF";
+      const localProfile = getLocalStorefrontProfile();
+      const artisanName =
+        detail?.artisan.name ??
+        localProfile?.artisanName ??
+        "Artisan Studio";
+      const storeName =
+        (product.artisanId === "local-studio" ? localProfile?.storeName?.trim() : undefined) ??
+        detail?.artisan.name ??
+        "Artisan Studio";
+      const artisanLogo =
+        detail?.artisan.photoUrl ??
+        (product.artisanId === "local-studio" ? localProfile?.logoUrl ?? null : null);
+
       saveLocalOrder({
         id,
+        artisanId: detail?.artisan.uid ?? product.artisanId,
+        artisanName,
+        storeName,
+        artisanLogo,
+        artisanRegion: product.region ?? localProfile?.storeRegion ?? null,
         items: [
           {
             productId: product.id,
@@ -200,6 +218,11 @@ function CheckoutBody({
             currency: orderCurrency,
             quantity: 1,
             note: requestNote.trim() || undefined,
+            artisanId: detail?.artisan.uid ?? product.artisanId,
+            artisanName,
+            storeName,
+            artisanLogo,
+            artisanRegion: product.region ?? localProfile?.storeRegion ?? null,
           },
         ],
         subtotal: previewAgreed,
@@ -653,7 +676,7 @@ function CheckoutBody({
                       We&apos;ll send a payment request to this number. Approve it on your phone.
                     </p>
                   </div>
-                  {(!firebaseUser || productId?.startsWith("local-") || productId?.startsWith("demo-")) && (
+                  {(!firebaseUser || productId?.startsWith("local-")) && (
                     <div>
                       <label htmlFor="checkout-address" className="field-label">
                         Delivery address (optional)

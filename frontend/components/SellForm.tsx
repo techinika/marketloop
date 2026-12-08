@@ -5,7 +5,6 @@ import Link from "next/link";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
-import { ALL_PHOTOS } from "@/lib/dummyData";
 import { fileToDataUrl, saveLocalListing } from "@/lib/localMarket";
 import { createProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
@@ -88,15 +87,6 @@ export function SellForm() {
     setPhotos((prev) => [...prev, ...added].slice(0, MAX_IMAGES));
   };
 
-  const addSamplePhoto = (path: string) => {
-    setError(null);
-    setPhotos((prev) => {
-      if (prev.length >= MAX_IMAGES) return prev;
-      if (prev.some((p) => p.presetPath === path)) return prev;
-      return [...prev, { id: crypto.randomUUID(), previewUrl: path, presetPath: path }];
-    });
-  };
-
   const removePhoto = (id: string) => {
     setPhotos((prev) => prev.filter((p) => p.id !== id));
   };
@@ -113,7 +103,7 @@ export function SellForm() {
     if (!title.trim()) return setError("Please give your piece a title.");
     if (!description.trim()) return setError("Please add a short description.");
     if (!Number.isFinite(price) || price <= 0) return setError("Please enter a valid price.");
-    if (photos.length === 0) return setError("Add at least one photo (or pick a sample photo below).");
+    if (photos.length === 0) return setError("Add at least one photo of your craft.");
 
     const htmlDescription = textToHtml(description.trim());
     const materialList = materials
@@ -360,26 +350,6 @@ export function SellForm() {
                 </li>
               ))}
             </ul>
-          )}
-
-          {photos.length < MAX_IMAGES && (
-            <div className="mt-4 border-t border-border pt-4">
-              <p className="text-xs text-muted">Or quickly pick a sample craft photo:</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {ALL_PHOTOS.map((src) => (
-                  <button
-                    key={src}
-                    type="button"
-                    onClick={() => addSamplePhoto(src)}
-                    className="overflow-hidden rounded-lg border border-border transition-opacity hover:opacity-80"
-                    title="Use sample photo"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={src} alt="" className="h-11 w-14 object-cover" />
-                  </button>
-                ))}
-              </div>
-            </div>
           )}
         </section>
 

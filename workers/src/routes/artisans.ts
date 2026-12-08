@@ -166,6 +166,20 @@ artisanRoutes.patch("/me", authMiddleware, async (c) => {
     if (body.storeBio !== undefined) updates.storeBio = asStoreText(body.storeBio, "storeBio", MAX_STORE_BIO);
     if (body.storeRegion !== undefined) updates.storeRegion = asStoreText(body.storeRegion, "storeRegion", MAX_REGION);
     if (body.specialties !== undefined) updates.specialties = asSpecialties(body.specialties);
+    if (body.photoUrl !== undefined) {
+      if (body.photoUrl === null || body.photoUrl === "") {
+        updates.photoUrl = null;
+      } else {
+        const cleanedLogo = asString(body.photoUrl, "photoUrl", 500, 1);
+        if (
+          !cleanedLogo.startsWith(`uploads/${user.uid}/`) &&
+          !cleanedLogo.startsWith("https://")
+        ) {
+          throw new BadRequestError("Invalid photoUrl");
+        }
+        updates.photoUrl = cleanedLogo;
+      }
+    }
     if (Object.keys(updates).length === 0) {
       return httpError(c, 400, "No valid fields to update");
     }

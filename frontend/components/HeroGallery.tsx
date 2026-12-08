@@ -27,7 +27,20 @@ export function HeroGallery({ products }: { products: Product[] }) {
 
   if (slides.length === 0) {
     return (
-      <div className="aspect-[4/3] w-full overflow-hidden rounded-xl border border-border bg-surface-muted" />
+      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-border bg-surface-muted">
+        <Image
+          src="/igiseke.jpeg"
+          alt="Handwoven African craft artistry"
+          fill
+          priority
+          sizes="(max-width: 1024px) 100vw, 48vw"
+          className="object-cover"
+        />
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-6 pb-5 pt-16">
+          <p className="text-xs font-medium text-white/80">Handi Marketplace</p>
+          <p className="heading mt-1 text-xl text-white">Authentic African craftsmanship</p>
+        </div>
+      </div>
     );
   }
 

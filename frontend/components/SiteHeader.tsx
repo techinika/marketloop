@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 import { NotificationBell } from "@/components/NotificationBell";
+import { HandiLogo } from "@/components/BrandMark";
 
 function isWorkspaceRoute(pathname: string): boolean {
   return (
@@ -50,8 +51,9 @@ export function SiteHeader() {
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
       {/* Mobile Header (compact 56px, bottom nav handles primary navigation) */}
       <div className="container-page flex h-14 items-center justify-between gap-3 lg:hidden">
-        <Link href="/" className="heading text-xl text-foreground whitespace-nowrap shrink-0">
-          Handi
+        <Link href="/" className="heading inline-flex items-center gap-2 text-xl text-foreground whitespace-nowrap shrink-0">
+          <HandiLogo size={24} />
+          <span>Handi</span>
         </Link>
 
         <div className="flex items-center gap-1">
@@ -107,9 +109,10 @@ export function SiteHeader() {
       <div className="container-page hidden h-16 items-center justify-between gap-8 lg:flex">
         <Link
           href="/"
-          className="heading text-xl text-foreground whitespace-nowrap shrink-0"
+          className="heading inline-flex items-center gap-2.5 text-xl text-foreground whitespace-nowrap shrink-0"
         >
-          Handi
+          <HandiLogo size={26} />
+          <span>Handi</span>
         </Link>
 
         <nav className="flex items-center gap-7" aria-label="Main">

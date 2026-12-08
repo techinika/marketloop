@@ -1,12 +1,23 @@
 import { CATEGORIES } from "@/types";
-import { categoryImage } from "@/lib/dummyData";
 
 export interface CategoryMeta {
   name: string;
   blurb: string;
-  /** Bundled photo for the browse tiles (falls back to any uploaded photo). */
+  /** Category illustration photo for browse/meta tags. */
   image: string;
 }
+
+const CATEGORY_COVER_IMAGES: Record<string, string> = {
+  "Agaseke Baskets": "/igiseke.jpeg",
+  "Imigongo Art": "/imigongo.jpeg",
+  "Wood Carving": "/igisabo-inkongoro.jpeg",
+  "Jewelry & Beadwork": "/uducuma.webp",
+  "Textiles & Batik": "/igisabo-milk.jpeg",
+  Pottery: "/igisabo.jpeg",
+  Paintings: "/imigongo.jpeg",
+  Sculpture: "/igisabo-inkongoro.jpeg",
+  "Other Handmade": "/igiseke.jpeg",
+};
 
 const BLURBS: Record<string, string> = {
   "Agaseke Baskets":
@@ -20,7 +31,7 @@ const BLURBS: Record<string, string> = {
   "Textiles & Batik":
     "Wax-resist batik and hand-dyed cotton hangings and wraps.",
   Pottery: "Wheel-thrown and hand-built clay vessels in earth glazes.",
-  Paintings: "Canvas and board work by Rwandan painters, old and new.",
+  Paintings: "Canvas and board work by African painters, old and new.",
   Sculpture: "Carved and modelled three-dimensional pieces.",
   "Other Handmade": "Baskets, toys, furniture and everything else made by hand.",
 };
@@ -28,8 +39,8 @@ const BLURBS: Record<string, string> = {
 /** Ordered featured categories for the homepage browse grid. */
 export const FEATURED_CATEGORIES: CategoryMeta[] = CATEGORIES.map((name) => ({
   name,
-  blurb: BLURBS[name] ?? "Handmade pieces from Rwandan artisans.",
-  image: categoryImage(name),
+  blurb: BLURBS[name] ?? "Handmade pieces from African artisans.",
+  image: CATEGORY_COVER_IMAGES[name] ?? "/igiseke.jpeg",
 }));
 
 /** URL slug for a category name (e.g. "Jewelry & Beadwork" -> "jewelry-and-beadwork"). */
@@ -46,8 +57,7 @@ export function slugToCategory(slug: string): string | undefined {
   return CATEGORIES.find((name) => categoryToSlug(name) === slug);
 }
 
-/** Category metadata (name, blurb, placeholder image) for a slug, if known. */
+/** Category metadata (name, blurb, cover image) for a slug, if known. */
 export function categoryMetaBySlug(slug: string): CategoryMeta | undefined {
   return FEATURED_CATEGORIES.find((c) => categoryToSlug(c.name) === slug);
 }
-

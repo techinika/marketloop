@@ -3,6 +3,16 @@ import type { Currency, Product } from "@/types";
 const LISTINGS_KEY = "handi_local_listings_v1";
 const ORDERS_KEY = "handi_local_orders_v1";
 const CART_KEY = "handi_cart_v1";
+export const STORE_PROFILE_KEY = "handi_storefront_profile_v1";
+
+export interface LocalStorefrontProfile {
+  storeName?: string;
+  artisanName?: string;
+  storeRegion?: string;
+  storeBio?: string;
+  logoUrl?: string | null;
+  specialties?: string[];
+}
 
 export interface CartItem {
   product: Product;
@@ -12,6 +22,11 @@ export interface CartItem {
 
 export interface LocalOrder {
   id: string;
+  artisanId?: string;
+  artisanName?: string;
+  storeName?: string;
+  artisanLogo?: string | null;
+  artisanRegion?: string | null;
   items: Array<{
     productId: string;
     title: string;
@@ -20,6 +35,11 @@ export interface LocalOrder {
     currency: Currency;
     quantity: number;
     note?: string;
+    artisanId?: string;
+    artisanName?: string;
+    storeName?: string;
+    artisanLogo?: string | null;
+    artisanRegion?: string | null;
   }>;
   subtotal: number;
   deliveryFee: number;
@@ -55,6 +75,16 @@ function writeJson<T>(key: string, value: T): void {
   } catch {
     // Ignore storage quota issues.
   }
+}
+
+/* ---- Local Storefront Profile --------------------------------------------- */
+
+export function getLocalStorefrontProfile(): LocalStorefrontProfile | null {
+  return readJson<LocalStorefrontProfile | null>(STORE_PROFILE_KEY, null);
+}
+
+export function saveLocalStorefrontProfile(profile: LocalStorefrontProfile): void {
+  writeJson(STORE_PROFILE_KEY, profile);
 }
 
 /* ---- Local Seller Listings ------------------------------------------------ */

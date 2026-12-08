@@ -7,6 +7,10 @@ import { formatPrice } from "@/lib/publicApi";
 import { adminListOrders } from "@/lib/admin";
 import { updateLocalOrderStatus } from "@/lib/localMarket";
 import { buildPlatformReport, downloadOrdersCsv } from "@/lib/reports";
+import { invoiceFromPlatformRecord, type InvoiceData } from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
+import { AdminReportSheet } from "@/components/documents/AdminReportDocument";
 import type { AdminOrderRow, EscrowStatus } from "@/types";
 import { cn } from "@/lib/cn";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -41,6 +45,8 @@ export default function AdminOrdersPage() {
   const [apiRows, setApiRows] = useState<AdminOrderRow[] | undefined>(undefined);
   const [status, setStatus] = useState<EscrowStatus | "">("");
   const [refreshTick, setRefreshTick] = useState(0);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,13 +91,22 @@ export default function AdminOrdersPage() {
             Every order across the marketplace, escrow status, and payouts.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => downloadOrdersCsv("handi-all-orders.csv", rows)}
-          className="btn btn-primary min-h-[42px] px-4 text-sm"
-        >
-          Export CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setReportModalOpen(true)}
+            className="btn btn-secondary min-h-[42px] px-4 text-sm"
+          >
+            Print / Save Report
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadOrdersCsv("handi-all-orders.csv", rows)}
+            className="btn btn-primary min-h-[42px] px-4 text-sm"
+          >
+            Export CSV
+          </button>
+        </div>
       </div>
 
       <div className="max-w-xs">
@@ -159,21 +174,28 @@ export default function AdminOrdersPage() {
                     {row.escrowStatus.replace("_", " ")}
                   </td>
                   <td className="px-6 py-3 text-right">
-                    {row.source === "local" && row.escrowStatus === "held" ? (
+                    <div className="inline-flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => handleRelease(row.id)}
-                        className="text-xs font-medium text-accent hover:underline"
+                        onClick={() => setActiveInvoice(invoiceFromPlatformRecord(row, "admin"))}
+                        className="text-xs font-medium text-secondary hover:text-foreground hover:underline"
                       >
-                        Release escrow
+                        Invoice
                       </button>
-                    ) : row.source === "api" ? (
-                      <Link href={`/admin/orders/${row.id}`} className="text-xs font-medium text-accent hover:underline">
-                        Inspect
-                      </Link>
-                    ) : (
-                      <span className="text-xs text-muted">—</span>
-                    )}
+                      {row.source === "local" && row.escrowStatus === "held" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRelease(row.id)}
+                          className="text-xs font-medium text-accent hover:underline"
+                        >
+                          Release escrow
+                        </button>
+                      ) : row.source === "api" ? (
+                        <Link href={`/admin/orders/${row.id}`} className="text-xs font-medium text-accent hover:underline">
+                          Inspect
+                        </Link>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -181,6 +203,22 @@ export default function AdminOrdersPage() {
           </table>
         </div>
       )}
+
+      <DocumentModal
+        open={reportModalOpen}
+        title="Platform Orders & Escrow Report"
+        onClose={() => setReportModalOpen(false)}
+      >
+        <AdminReportSheet report={report} period="all" />
+      </DocumentModal>
+
+      <DocumentModal
+        open={Boolean(activeInvoice)}
+        title={activeInvoice ? `Invoice · ${activeInvoice.invoiceNumber}` : "Invoice"}
+        onClose={() => setActiveInvoice(null)}
+      >
+        {activeInvoice && <InvoiceSheet invoice={activeInvoice} />}
+      </DocumentModal>
     </div>
   );
 }

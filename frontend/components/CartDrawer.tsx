@@ -8,7 +8,14 @@ import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
 import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
-import { saveLocalOrder, type LocalOrder } from "@/lib/localMarket";
+import {
+  getLocalStorefrontProfile,
+  saveLocalOrder,
+  type LocalOrder,
+} from "@/lib/localMarket";
+import { invoiceFromLocalOrder } from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import { cn } from "@/lib/cn";
 
 export function CartDrawer() {
@@ -23,6 +30,7 @@ export function CartDrawer() {
   const [paymentMethod, setPaymentMethod] = useState<"momo" | "card">("momo");
   const [error, setError] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<LocalOrder | null>(null);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen || !user) return;
@@ -34,6 +42,7 @@ export function CartDrawer() {
   }, [isOpen, user]);
 
   const handleClose = useCallback(() => {
+    setInvoiceOpen(false);
     if (step === "receipt") {
       setStep("bag");
       setPlacedOrder(null);
@@ -79,17 +88,60 @@ export function CartDrawer() {
     if (!buyerPhone.trim()) return setError("Please enter your phone or MoMo number.");
     if (!deliveryAddress.trim()) return setError("Please enter a delivery address or city.");
 
+    const localProfile = getLocalStorefrontProfile();
+    const firstProduct = items[0]?.product;
+    const primaryArtisanId = firstProduct?.artisanId ?? "local-studio";
+    const primaryStoreName =
+      primaryArtisanId === "local-studio"
+        ? localProfile?.storeName?.trim() || "Your Craft Studio"
+        : firstProduct?.region
+          ? `Artisan Studio · ${firstProduct.region}`
+          : "Artisan Studio";
+    const primaryArtisanName =
+      primaryArtisanId === "local-studio"
+        ? localProfile?.artisanName?.trim() || primaryStoreName
+        : primaryStoreName;
+    const primaryLogo =
+      primaryArtisanId === "local-studio" ? localProfile?.logoUrl ?? null : null;
+    const primaryRegion =
+      firstProduct?.region ??
+      (primaryArtisanId === "local-studio" ? localProfile?.storeRegion ?? null : null);
+
     const order: LocalOrder = {
       id: `ORD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-      items: items.map((item) => ({
-        productId: item.product.id,
-        title: item.product.title,
-        image: item.product.images[0] ?? null,
-        priceAmount: item.product.priceAmount,
-        currency: item.product.priceCurrency,
-        quantity: item.quantity,
-        note: item.note,
-      })),
+      artisanId: primaryArtisanId,
+      storeName: primaryStoreName,
+      artisanName: primaryArtisanName,
+      artisanLogo: primaryLogo,
+      artisanRegion: primaryRegion,
+      items: items.map((item) => {
+        const isLocalStudio = item.product.artisanId === "local-studio";
+        const itemStore =
+          isLocalStudio
+            ? localProfile?.storeName?.trim() || "Your Craft Studio"
+            : item.product.region
+              ? `Artisan Studio · ${item.product.region}`
+              : "Artisan Studio";
+        return {
+          productId: item.product.id,
+          title: item.product.title,
+          image: item.product.images[0] ?? null,
+          priceAmount: item.product.priceAmount,
+          currency: item.product.priceCurrency,
+          quantity: item.quantity,
+          note: item.note,
+          artisanId: item.product.artisanId,
+          storeName: itemStore,
+          artisanName:
+            isLocalStudio
+              ? localProfile?.artisanName?.trim() || itemStore
+              : itemStore,
+          artisanLogo: isLocalStudio ? localProfile?.logoUrl ?? null : null,
+          artisanRegion:
+            item.product.region ??
+            (isLocalStudio ? localProfile?.storeRegion ?? null : null),
+        };
+      }),
       subtotal,
       deliveryFee,
       total,
@@ -205,17 +257,24 @@ export function CartDrawer() {
               </div>
 
               <div className="flex flex-col gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setInvoiceOpen(true)}
+                  className="btn btn-primary w-full"
+                >
+                  View / Print Invoice
+                </button>
                 <Link
                   href="/orders"
                   onClick={handleClose}
-                  className="btn btn-primary w-full"
+                  className="btn btn-secondary w-full"
                 >
                   View my orders
                 </Link>
                 <Link
                   href="/explore"
                   onClick={handleClose}
-                  className="btn btn-secondary w-full"
+                  className="btn btn-ghost w-full"
                 >
                   Continue browsing
                 </Link>
@@ -443,6 +502,16 @@ export function CartDrawer() {
           </div>
         )}
       </aside>
+
+      {placedOrder && (
+        <DocumentModal
+          open={invoiceOpen}
+          title={`Invoice · ${placedOrder.id}`}
+          onClose={() => setInvoiceOpen(false)}
+        >
+          <InvoiceSheet invoice={invoiceFromLocalOrder(placedOrder, "buyer")} />
+        </DocumentModal>
+      )}
     </div>
   );
 }

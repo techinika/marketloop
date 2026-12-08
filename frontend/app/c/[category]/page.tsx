@@ -9,12 +9,10 @@ import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { HandiDivider } from "@/components/HandiPattern";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { categoryMetaBySlug, categoryToSlug, FEATURED_CATEGORIES } from "@/lib/categoryMeta";
-import { dummyProductsByCategory } from "@/lib/dummyData";
 import { fetchFeed } from "@/lib/products";
 import { absoluteUrl } from "@/lib/seo";
 import type { Product } from "@/types";
 
-// Listings change over time — refresh the prerender rather than freezing it.
 export const revalidate = 300;
 
 export function generateStaticParams() {
@@ -65,9 +63,8 @@ export default async function CategoryPage({
     const feed = await fetchFeed({ category: meta.name, sortBy: "newest", page: 1, pageSize: 24 });
     products = feed.products;
   } catch {
-    // API unreachable at request time — fall through to the demo fallback.
+    products = [];
   }
-  if (products.length === 0) products = dummyProductsByCategory(meta.name);
 
   const pageUrl = absoluteUrl(`/c/${slug}`);
   const schema: Record<string, unknown> = {

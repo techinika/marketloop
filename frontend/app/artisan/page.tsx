@@ -6,12 +6,10 @@ import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { JsonLd } from "@/components/JsonLd";
 import { HandiDivider } from "@/components/HandiPattern";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { DUMMY_ARTISANS } from "@/lib/dummyData";
 import { fetchArtisans } from "@/lib/products";
 import { absoluteUrl } from "@/lib/seo";
 import type { ArtisanStorefront } from "@/types";
 
-// Shops change over time — refresh the prerender rather than freezing it.
 export const revalidate = 300;
 
 export const metadata: Metadata = {
@@ -28,12 +26,11 @@ export const metadata: Metadata = {
 };
 
 export default async function ArtisansPage() {
-  let artisans: ArtisanStorefront[] = DUMMY_ARTISANS;
+  let artisans: ArtisanStorefront[] = [];
   try {
-    const real = await fetchArtisans(24);
-    if (real.length > 0) artisans = real;
+    artisans = await fetchArtisans(24);
   } catch {
-    // API unreachable at request time — fall back to demo shops.
+    artisans = [];
   }
 
   const schema: Record<string, unknown> = {

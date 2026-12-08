@@ -66,15 +66,23 @@ export function HomeCatalogSection({ products }: { products: Product[] }) {
       {visible.length === 0 ? (
         <div className="mt-8 rounded-xl border border-dashed border-border bg-surface p-10 text-center">
           <p className="text-sm text-secondary">
-            No pieces in {selected} right now.
+            {products.length === 0
+              ? "No handcrafts listed yet. Be the first artisan to share your work."
+              : `No pieces in ${selected} right now.`}
           </p>
-          <button
-            type="button"
-            onClick={() => setSelected("All")}
-            className="btn btn-secondary mt-4"
-          >
-            Show all crafts
-          </button>
+          {products.length === 0 ? (
+            <Link href="/sell/new" className="btn btn-primary mt-4">
+              List a craft
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSelected("All")}
+              className="btn btn-secondary mt-4"
+            >
+              Show all crafts
+            </button>
+          )}
         </div>
       ) : (
         <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">

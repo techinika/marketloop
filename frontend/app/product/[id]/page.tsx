@@ -5,7 +5,7 @@ import { ProductDetail } from "@/components/ProductDetail";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { JsonLd } from "@/components/JsonLd";
 import { ProductDetailSkeleton } from "@/components/ui/Skeleton";
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { ApiError, formatPrice, mediaUrl } from "@/lib/publicApi";
 import { categoryToSlug } from "@/lib/categoryMeta";
 import { fetchBidSummary, fetchProduct } from "@/lib/products";
 import { absoluteUrl } from "@/lib/seo";
@@ -17,7 +17,25 @@ type ProductInitial = {
   bidSummary: BidSummary | null;
 };
 
-const getProductCached = cache(async (id: string) => fetchProduct(id));
+type CachedResult = {
+  detail: ProductDetailData | null;
+  notFound: boolean;
+};
+
+const getProductCached = cache(async (id: string): Promise<CachedResult> => {
+  if (!id || id.startsWith("local-")) {
+    return { detail: null, notFound: false };
+  }
+  try {
+    const detail = await fetchProduct(id);
+    return { detail, notFound: false };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      return { detail: null, notFound: true };
+    }
+    return { detail: null, notFound: false };
+  }
+});
 
 /** JSON-LD Product schema for search-result rich snippets. */
 function productSchema(data: ProductDetailData): Record<string, unknown> {
@@ -33,7 +51,7 @@ function productSchema(data: ProductDetailData): Record<string, unknown> {
     "@type": "Product",
     name: product.title,
     description: stripHtml(product.description).slice(0, 500),
-    image: product.images.map((key) => {
+    image: (product.images ?? []).map((key) => {
       const url = mediaUrl(key);
       return url.startsWith("/") ? absoluteUrl(url) : url;
     }),
@@ -76,9 +94,13 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
-  const { id } = await params;
   try {
-    const { product } = await getProductCached(id);
+    const { id } = await params;
+    const { detail } = await getProductCached(id);
+    if (!detail) {
+      return { title: "Handi", robots: { index: false, follow: false } };
+    }
+    const { product } = detail;
     const shortTitle =
       product.title.length > 38 ? `${product.title.slice(0, 35).trim()}…` : product.title;
     const title = `${shortTitle} (${formatPrice(product.priceAmount, product.priceCurrency)})`;
@@ -121,10 +143,7 @@ export async function generateMetadata({
       },
     };
   } catch {
-    if (id.startsWith("local-")) {
-      return { title: "Handcraft Listing", robots: { index: false } };
-    }
-    return { title: "Product not found", robots: { index: false } };
+    return { title: "Handi", robots: { index: false, follow: false } };
   }
 }
 
@@ -134,16 +153,23 @@ export default async function ProductPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  const { detail, notFound } = await getProductCached(id);
+
+  if (notFound) {
+    return null;
+  }
 
   let initial: ProductInitial | null = null;
-  try {
-    const productDetail = await getProductCached(id);
-    const bidSummary = productDetail.product.isBiddingEnabled
-      ? await fetchBidSummary(id)
-      : null;
-    initial = { productDetail, bidSummary };
-  } catch {
-    initial = null;
+  if (detail) {
+    let bidSummary: BidSummary | null = null;
+    if (detail.product.isBiddingEnabled) {
+      try {
+        bidSummary = await fetchBidSummary(id);
+      } catch {
+        bidSummary = null;
+      }
+    }
+    initial = { productDetail: detail, bidSummary };
   }
 
   return (
@@ -165,7 +191,7 @@ export default async function ProductPage({
         </div>
       )}
       <Suspense fallback={<ProductDetailSkeleton />}>
-        <ProductDetail initial={initial} />
+        <ProductDetail initial={initial} serverNotFound={notFound} />
       </Suspense>
     </>
   );

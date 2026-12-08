@@ -20,15 +20,16 @@ import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
 import { ProductDetailSkeleton } from "@/components/ui/Skeleton";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { RatingBadge } from "@/components/ui/Rating";
 import { RichText } from "@/components/ui/RichText";
 
 export function ProductDetail({
   initial = null,
+  serverNotFound = false,
 }: {
   /** Server-rendered product data; the client skips its initial fetch when present. */
   initial?: { productDetail: ProductDetailData; bidSummary: BidSummary | null } | null;
+  serverNotFound?: boolean;
 }) {
   const params = useParams<{ id: string }>();
   const id = params.id;
@@ -44,6 +45,7 @@ export function ProductDetail({
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [customNote, setCustomNote] = useState("");
+  const [notFound, setNotFound] = useState(serverNotFound);
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState(
     initial?.bidSummary?.highestBid ? String(initial.bidSummary.highestBid) : "",
@@ -51,6 +53,7 @@ export function ProductDetail({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (serverNotFound) return;
     let cancelled = false;
     const run = async () => {
       if (!hydrated.current && initial?.productDetail) {
@@ -59,6 +62,7 @@ export function ProductDetail({
       }
       hydrated.current = true;
       setError(null);
+      setNotFound(false);
       setData(null);
       try {
         const res = await fetchProduct(id);
@@ -70,20 +74,16 @@ export function ProductDetail({
         if (cancelled) return;
         setSummary(bidSummary);
         setAmount(bidSummary?.highestBid ? String(bidSummary.highestBid) : "");
-      } catch (err) {
+      } catch {
         if (cancelled) return;
-        if (err instanceof Error && err.message.includes("404")) {
-          setError("Craft not found.");
-        } else {
-          setError(err instanceof Error ? err.message : "Failed to load craft");
-        }
+        setNotFound(true);
       }
     };
     void run();
     return () => {
       cancelled = true;
     };
-  }, [id, initial]);
+  }, [id, initial, serverNotFound]);
 
   useEffect(() => {
     let cancelled = false;
@@ -142,20 +142,8 @@ export function ProductDetail({
     }
   };
 
-  if (error && !data) {
-    return (
-      <div className="container-page py-16">
-        <EmptyState
-          icon="search"
-          title="Craft not found"
-          description={error}
-        >
-          <Link href="/explore" className="btn btn-secondary">
-            Back to Discover
-          </Link>
-        </EmptyState>
-      </div>
-    );
+  if (notFound && !data) {
+    return null;
   }
 
   if (!data) {

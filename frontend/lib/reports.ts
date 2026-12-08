@@ -1,5 +1,9 @@
-import { DUMMY_ARTISANS, DUMMY_PRODUCTS } from "@/lib/dummyData";
-import { getLocalListings, getLocalOrders, type LocalOrder } from "@/lib/localMarket";
+import {
+  getLocalListings,
+  getLocalOrders,
+  getLocalStorefrontProfile,
+  type LocalOrder,
+} from "@/lib/localMarket";
 import type {
   AdminOrderRow,
   AdminStats,
@@ -16,18 +20,27 @@ export interface PlatformOrderRecord {
   createdAt: string;
   productId: string;
   productTitle: string;
+  productImage?: string | null;
   category: string;
   artisanId: string;
   artisanName: string;
+  storeName: string;
+  artisanLogo?: string | null;
+  artisanRegion?: string | null;
   buyerName: string;
+  buyerPhone?: string | null;
+  deliveryAddress?: string | null;
   quantity: number;
   amount: number;
+  deliveryFee: number;
+  totalPaid: number;
   currency: Currency;
   platformFee: number;
   sellerNet: number;
   paymentMethod: "momo" | "card";
   escrowStatus: "held" | "released" | "pending_payment" | "refund_requested";
-  source: "local" | "baseline" | "api";
+  note?: string;
+  source: "local" | "api";
 }
 
 export interface CategoryBreakdown {
@@ -41,6 +54,8 @@ export interface CategoryBreakdown {
 export interface ArtisanPerformance {
   uid: string;
   name: string;
+  storeName: string;
+  photoUrl: string | null;
   region: string;
   verified: boolean;
   activeListings: number;
@@ -110,94 +125,65 @@ function isWithinPeriod(iso: string, period: ReportPeriod, nowMs: number): boole
   return nowMs - ts <= days * 86_400_000;
 }
 
-function getAllCatalogProducts(): Product[] {
-  const local = getLocalListings().filter((p) => p.status !== "removed");
-  const seen = new Set(local.map((p) => p.id));
-  return [...local, ...DUMMY_PRODUCTS.filter((p) => !seen.has(p.id))];
-}
-
-function artisanNameFor(uid: string): string {
-  if (uid === "local-studio") return "Your Craft Studio";
-  const found = DUMMY_ARTISANS.find((a) => a.uid === uid);
-  return found?.storeName ?? found?.name ?? "Rwandan Artisan";
-}
-
-function buildBaselineOrders(nowMs: number): PlatformOrderRecord[] {
-  const day = 86_400_000;
-  const seeds: Array<{
-    id: string;
-    daysAgo: number;
-    productIndex: number;
-    buyerName: string;
-    qty: number;
-    paymentMethod: "momo" | "card";
-    escrowStatus: PlatformOrderRecord["escrowStatus"];
-    overrideArtisanId?: string;
-    overrideArtisanName?: string;
-  }> = [
-    { id: "HND-4091", daysAgo: 1, productIndex: 0, buyerName: "Claire Uwimana", qty: 2, paymentMethod: "momo", escrowStatus: "held" },
-    { id: "HND-4088", daysAgo: 2, productIndex: 3, buyerName: "Marcus Bell", qty: 3, paymentMethod: "card", escrowStatus: "released" },
-    { id: "HND-4082", daysAgo: 4, productIndex: 1, buyerName: "Sonia Mugisha", qty: 1, paymentMethod: "momo", escrowStatus: "released" },
-    { id: "HND-4075", daysAgo: 6, productIndex: 4, buyerName: "David Nkurunziza", qty: 2, paymentMethod: "momo", escrowStatus: "released" },
-    { id: "HND-4069", daysAgo: 9, productIndex: 2, buyerName: "Elena Vance", qty: 2, paymentMethod: "card", escrowStatus: "released" },
-    { id: "HND-4061", daysAgo: 12, productIndex: 5, buyerName: "Patrick Habimana", qty: 3, paymentMethod: "momo", escrowStatus: "released" },
-    { id: "HND-4053", daysAgo: 15, productIndex: 0, buyerName: "Grace Mukamana", qty: 1, paymentMethod: "momo", escrowStatus: "released", overrideArtisanId: "local-studio", overrideArtisanName: "Your Craft Studio" },
-    { id: "HND-4047", daysAgo: 19, productIndex: 3, buyerName: "Lucas Meyer", qty: 2, paymentMethod: "card", escrowStatus: "released", overrideArtisanId: "local-studio", overrideArtisanName: "Your Craft Studio" },
-    { id: "HND-4039", daysAgo: 24, productIndex: 2, buyerName: "Amina Kamanzi", qty: 1, paymentMethod: "momo", escrowStatus: "released" },
-    { id: "HND-4028", daysAgo: 28, productIndex: 1, buyerName: "Nadine Iradukunda", qty: 1, paymentMethod: "momo", escrowStatus: "refund_requested" },
-  ];
-
-  return seeds.map((s) => {
-    const product = DUMMY_PRODUCTS[s.productIndex % DUMMY_PRODUCTS.length]!;
-    const amount = product.priceAmount * s.qty;
-    const fee = Math.round(amount * PLATFORM_FEE_RATE);
-    const artisanId = s.overrideArtisanId ?? product.artisanId;
-    return {
-      id: s.id,
-      createdAt: new Date(nowMs - s.daysAgo * day).toISOString(),
-      productId: product.id,
-      productTitle: product.title,
-      category: product.category,
-      artisanId,
-      artisanName: s.overrideArtisanName ?? artisanNameFor(artisanId),
-      buyerName: s.buyerName,
-      quantity: s.qty,
-      amount,
-      currency: product.priceCurrency,
-      platformFee: fee,
-      sellerNet: amount - fee,
-      paymentMethod: s.paymentMethod,
-      escrowStatus: s.escrowStatus,
-      source: "baseline",
-    };
-  });
-}
-
 function localOrdersToRecords(orders: LocalOrder[], catalog: Product[]): PlatformOrderRecord[] {
   const byId = new Map(catalog.map((p) => [p.id, p]));
+  const profile = getLocalStorefrontProfile();
   const records: PlatformOrderRecord[] = [];
   for (const order of orders) {
     for (const item of order.items) {
       const prod = byId.get(item.productId);
       const amount = item.priceAmount * item.quantity;
       const fee = Math.round(amount * PLATFORM_FEE_RATE);
-      const artisanId = prod?.artisanId ?? "local-studio";
+      const artisanId = item.artisanId ?? order.artisanId ?? prod?.artisanId ?? "local-studio";
+      const storeName =
+        item.storeName ??
+        order.storeName ??
+        (artisanId === "local-studio" ? profile?.storeName?.trim() : undefined) ??
+        item.artisanName ??
+        order.artisanName ??
+        profile?.artisanName ??
+        "Artisan Studio";
+      const artisanName =
+        item.artisanName ??
+        order.artisanName ??
+        profile?.artisanName ??
+        storeName;
+      const artisanLogo =
+        item.artisanLogo ??
+        order.artisanLogo ??
+        (artisanId === "local-studio" ? profile?.logoUrl ?? null : null);
+      const artisanRegion =
+        item.artisanRegion ??
+        order.artisanRegion ??
+        prod?.region ??
+        profile?.storeRegion ??
+        null;
+
       records.push({
         id: order.id,
         createdAt: order.createdAt,
         productId: item.productId,
         productTitle: item.title,
+        productImage: item.image,
         category: prod?.category ?? "Handcrafts",
         artisanId,
-        artisanName: artisanNameFor(artisanId),
+        artisanName,
+        storeName,
+        artisanLogo,
+        artisanRegion,
         buyerName: order.buyerName,
+        buyerPhone: order.buyerPhone,
+        deliveryAddress: order.deliveryAddress,
         quantity: item.quantity,
         amount,
+        deliveryFee: order.items.length === 1 ? order.deliveryFee : 0,
+        totalPaid: order.items.length === 1 ? order.total : amount,
         currency: item.currency,
         platformFee: fee,
         sellerNet: amount - fee,
         paymentMethod: order.paymentMethod,
         escrowStatus: order.status === "delivered" ? "released" : "held",
+        note: item.note,
         source: "local",
       });
     }
@@ -205,7 +191,16 @@ function localOrdersToRecords(orders: LocalOrder[], catalog: Product[]): Platfor
   return records;
 }
 
-function apiOrdersToRecords(orders: DashboardOrder[], catalog: Product[]): PlatformOrderRecord[] {
+function apiOrdersToRecords(
+  orders: DashboardOrder[],
+  catalog: Product[],
+  sellerFallback?: {
+    name: string;
+    storeName: string;
+    logoUrl?: string | null;
+    region?: string | null;
+  },
+): PlatformOrderRecord[] {
   const byId = new Map(catalog.map((p) => [p.id, p]));
   return orders.map((o) => {
     const prod = byId.get(o.productId);
@@ -224,12 +219,19 @@ function apiOrdersToRecords(orders: DashboardOrder[], catalog: Product[]): Platf
       createdAt: o.createdAt,
       productId: o.productId,
       productTitle: o.product?.title ?? prod?.title ?? "Handcraft piece",
+      productImage: o.product?.images?.[0] ?? prod?.images?.[0] ?? null,
       category: prod?.category ?? "Handcrafts",
       artisanId: o.artisanId,
-      artisanName: artisanNameFor(o.artisanId),
+      artisanName: sellerFallback?.name ?? "Artisan",
+      storeName: sellerFallback?.storeName ?? sellerFallback?.name ?? "Artisan Studio",
+      artisanLogo: sellerFallback?.logoUrl ?? null,
+      artisanRegion: sellerFallback?.region ?? prod?.region ?? null,
       buyerName: o.buyer?.name ?? "Customer",
+      buyerPhone: o.buyerPhoneNumber ?? null,
       quantity: o.quantity ?? 1,
       amount: o.agreedAmount,
+      deliveryFee: o.deliveryFee ?? 0,
+      totalPaid: o.totalPaid ?? o.agreedAmount + (o.deliveryFee ?? 0),
       currency,
       platformFee: fee,
       sellerNet: o.agreedAmount - fee,
@@ -284,7 +286,6 @@ function buildTrendBuckets(records: PlatformOrderRecord[], period: ReportPeriod,
     return buckets;
   }
 
-  // 4 weekly buckets for 30d or all time
   const labels = ["Week 1", "Week 2", "Week 3", "This week"];
   return labels.map((label, idx) => {
     const weeksAgoStart = 4 - idx;
@@ -311,12 +312,14 @@ export function buildPlatformReport(opts: {
 } = {}): PlatformReport {
   const period = opts.period ?? "30d";
   const nowMs = Date.now();
-  const catalog = getAllCatalogProducts();
+  const catalog = getLocalListings().filter((p) => p.status !== "removed");
   const localOrders = localOrdersToRecords(getLocalOrders(), catalog);
-  const baseline = buildBaselineOrders(nowMs);
+
+  const usersByUid = new Map((opts.apiUsers ?? []).map((u) => [u.uid, u]));
 
   const apiRecords: PlatformOrderRecord[] = (opts.apiOrders ?? []).map((o) => {
     const prod = catalog.find((p) => p.id === o.product.id);
+    const artisanUser = usersByUid.get(o.artisan.uid);
     const currency: Currency = o.currency === "USD" ? "USD" : "RWF";
     const fee = Math.round(o.agreedAmount * PLATFORM_FEE_RATE);
     return {
@@ -324,12 +327,18 @@ export function buildPlatformReport(opts: {
       createdAt: o.createdAt,
       productId: o.product.id,
       productTitle: o.product.title,
+      productImage: prod?.images?.[0] ?? null,
       category: prod?.category ?? "Handcrafts",
       artisanId: o.artisan.uid,
       artisanName: o.artisan.name,
+      storeName: o.artisan.name,
+      artisanLogo: artisanUser?.photoUrl ?? null,
+      artisanRegion: prod?.region ?? null,
       buyerName: o.buyer.name,
       quantity: 1,
       amount: o.agreedAmount,
+      deliveryFee: o.deliveryFee ?? 0,
+      totalPaid: o.totalPaid ?? o.agreedAmount + (o.deliveryFee ?? 0),
       currency,
       platformFee: fee,
       sellerNet: o.agreedAmount - fee,
@@ -346,7 +355,11 @@ export function buildPlatformReport(opts: {
     };
   });
 
-  const allOrders = (apiRecords.length > 0 ? [...localOrders, ...apiRecords] : [...localOrders, ...baseline])
+  const seenIds = new Set(apiRecords.map((r) => `${r.id}:${r.productId}`));
+  const allOrders = [
+    ...apiRecords,
+    ...localOrders.filter((r) => !seenIds.has(`${r.id}:${r.productId}`)),
+  ]
     .filter((r) => isWithinPeriod(r.createdAt, period, nowMs))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
@@ -369,36 +382,41 @@ export function buildPlatformReport(opts: {
     totalUnits += o.quantity;
   }
 
-  // Artisan leaderboard
   const artisanMap = new Map<string, ArtisanPerformance>();
-  for (const a of DUMMY_ARTISANS) {
-    artisanMap.set(a.uid, {
-      uid: a.uid,
-      name: a.storeName ?? a.name,
-      region: a.storeRegion ?? "Rwanda",
-      verified: a.isVerifiedSeller,
-      activeListings: catalog.filter((p) => p.artisanId === a.uid && p.status === "active").length,
-      ordersCount: 0,
-      grossRwf: 0,
-      feeRwf: 0,
-      netRwf: 0,
-      rating: a.avgRating,
-    });
+  for (const u of opts.apiUsers ?? []) {
+    if (u.productCount > 0 || u.orderCount > 0) {
+      artisanMap.set(u.uid, {
+        uid: u.uid,
+        name: u.name,
+        storeName: u.name,
+        photoUrl: u.photoUrl,
+        region: "Rwanda",
+        verified: true,
+        activeListings: u.productCount,
+        ordersCount: 0,
+        grossRwf: 0,
+        feeRwf: 0,
+        netRwf: 0,
+        rating: null,
+      });
+    }
   }
 
-  const localListings = getLocalListings().filter((p) => p.status !== "removed");
-  if (localListings.length > 0 || allOrders.some((o) => o.artisanId === "local-studio")) {
+  const profile = getLocalStorefrontProfile();
+  if (catalog.length > 0 || allOrders.some((o) => o.artisanId === "local-studio")) {
     artisanMap.set("local-studio", {
       uid: "local-studio",
-      name: "Your Craft Studio",
-      region: localListings[0]?.region ?? "Kigali",
+      name: profile?.artisanName?.trim() || profile?.storeName?.trim() || "Your Craft Studio",
+      storeName: profile?.storeName?.trim() || "Your Craft Studio",
+      photoUrl: profile?.logoUrl ?? null,
+      region: profile?.storeRegion ?? catalog[0]?.region ?? "Kigali",
       verified: true,
-      activeListings: localListings.filter((p) => p.status === "active").length,
+      activeListings: catalog.filter((p) => p.status === "active").length,
       ordersCount: 0,
       grossRwf: 0,
       feeRwf: 0,
       netRwf: 0,
-      rating: 5.0,
+      rating: null,
     });
   }
 
@@ -406,7 +424,9 @@ export function buildPlatformReport(opts: {
     const existing = artisanMap.get(o.artisanId) ?? {
       uid: o.artisanId,
       name: o.artisanName,
-      region: "Rwanda",
+      storeName: o.storeName,
+      photoUrl: o.artisanLogo ?? null,
+      region: o.artisanRegion ?? "Rwanda",
       verified: true,
       activeListings: catalog.filter((p) => p.artisanId === o.artisanId && p.status === "active").length,
       ordersCount: 0,
@@ -425,7 +445,7 @@ export function buildPlatformReport(opts: {
   const artisans = Array.from(artisanMap.values()).sort((a, b) => b.grossRwf - a.grossRwf);
   const releasedCount = allOrders.filter((o) => o.escrowStatus === "released").length;
   const fulfillmentRatePct =
-    allOrders.length > 0 ? Math.round((releasedCount / allOrders.length) * 100) : 100;
+    allOrders.length > 0 ? Math.round((releasedCount / allOrders.length) * 100) : 0;
 
   return {
     totalGmvRwf,
@@ -435,7 +455,8 @@ export function buildPlatformReport(opts: {
     releasedRwf,
     totalOrders: allOrders.length,
     totalUnits,
-    activeListingsCount: opts.apiStats?.activeListings ?? catalog.filter((p) => p.status === "active").length,
+    activeListingsCount:
+      opts.apiStats?.activeListings ?? catalog.filter((p) => p.status === "active").length,
     totalArtisansCount: opts.apiUsers?.length ?? artisans.length,
     fulfillmentRatePct,
     needsAttentionCount,
@@ -449,31 +470,43 @@ export function buildPlatformReport(opts: {
 export function buildSellerReport(opts: {
   period?: ReportPeriod;
   userUid?: string | null;
+  sellerBrand?: {
+    name: string;
+    storeName: string;
+    logoUrl?: string | null;
+    region?: string | null;
+  };
   apiListings?: Product[];
   apiSales?: DashboardOrder[];
 } = {}): SellerReport {
   const period = opts.period ?? "30d";
   const nowMs = Date.now();
-  const catalog = getAllCatalogProducts();
   const localListings = getLocalListings().filter((p) => p.status !== "removed");
-  const sellerListings =
-    opts.apiListings && opts.apiListings.length > 0
-      ? opts.apiListings.filter((p) => p.status !== "removed")
-      : localListings.length > 0
-        ? localListings
-        : DUMMY_PRODUCTS.slice(0, 3);
+  const apiListings = (opts.apiListings ?? []).filter((p) => p.status !== "removed");
+
+  const seenListings = new Set(apiListings.map((p) => p.id));
+  const sellerListings = [
+    ...apiListings,
+    ...localListings.filter((p) => !seenListings.has(p.id)),
+  ];
 
   const localIds = new Set(localListings.map((p) => p.id));
-  const localOrders = localOrdersToRecords(getLocalOrders(), catalog).filter(
-    (o) => localIds.has(o.productId) || o.artisanId === "local-studio" || o.source === "local",
+  const localOrders = localOrdersToRecords(getLocalOrders(), sellerListings).filter(
+    (o) =>
+      localIds.has(o.productId) ||
+      o.artisanId === "local-studio" ||
+      (opts.userUid ? o.artisanId === opts.userUid : false),
   );
 
-  const apiRecords = opts.apiSales ? apiOrdersToRecords(opts.apiSales, catalog) : [];
-  const baselineForSeller = buildBaselineOrders(nowMs).filter(
-    (o) => o.artisanId === "local-studio" || sellerListings.some((p) => p.id === o.productId),
-  );
+  const apiRecords = opts.apiSales
+    ? apiOrdersToRecords(opts.apiSales, sellerListings, opts.sellerBrand)
+    : [];
 
-  const orders = (apiRecords.length > 0 ? [...localOrders, ...apiRecords] : [...localOrders, ...baselineForSeller])
+  const seenOrders = new Set(apiRecords.map((r) => `${r.id}:${r.productId}`));
+  const orders = [
+    ...apiRecords,
+    ...localOrders.filter((r) => !seenOrders.has(`${r.id}:${r.productId}`)),
+  ]
     .filter((r) => isWithinPeriod(r.createdAt, period, nowMs))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
@@ -535,6 +568,7 @@ export function downloadOrdersCsv(filename: string, orders: PlatformOrderRecord[
     "Date",
     "Craft",
     "Category",
+    "Studio / Brand",
     "Artisan",
     "Buyer",
     "Qty",
@@ -556,6 +590,7 @@ export function downloadOrdersCsv(filename: string, orders: PlatformOrderRecord[
       o.createdAt.slice(0, 10),
       o.productTitle,
       o.category,
+      o.storeName,
       o.artisanName,
       o.buyerName,
       o.quantity,

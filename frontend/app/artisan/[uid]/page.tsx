@@ -10,7 +10,6 @@ import { LocalStorefrontBanner, LocalStorefrontListings } from "@/components/Loc
 import { RatingBadge } from "@/components/ui/Rating";
 import { HandiDivider } from "@/components/HandiPattern";
 import { fetchArtisanProfile } from "@/lib/products";
-import { dummyArtisan, dummyProductsByArtisan } from "@/lib/dummyData";
 import { absoluteUrl } from "@/lib/seo";
 import type { ArtisanProfile } from "@/types";
 
@@ -37,11 +36,11 @@ const loadStorefront = cache(async (uid: string): Promise<ArtisanProfile | null>
         name: "Your Craft Studio",
         photoUrl: null,
         storeName: "Your Craft Studio",
-        storeBio: "Handmade African craft pieces shared directly from your studio.",
-        storeRegion: "Kigali",
+        storeBio: "",
+        storeRegion: null,
         specialties: [],
-        avgRating: 5.0,
-        ratingCount: 1,
+        avgRating: null,
+        ratingCount: 0,
         isVerifiedSeller: true,
         joinedAt: new Date("2026-01-01T00:00:00.000Z").toISOString(),
       },
@@ -54,15 +53,7 @@ const loadStorefront = cache(async (uid: string): Promise<ArtisanProfile | null>
   try {
     return await fetchArtisanProfile(uid);
   } catch {
-    const demo = dummyArtisan(uid);
-    if (!demo) return null;
-    return {
-      artisan: demo,
-      products: dummyProductsByArtisan(uid),
-      page: 1,
-      pageSize: dummyProductsByArtisan(uid).length,
-      hasMore: false,
-    };
+    return null;
   }
 });
 
@@ -74,7 +65,7 @@ export async function generateMetadata({
   const { uid } = await params;
   const profile = await loadStorefront(uid);
   if (!profile) {
-    return { title: "Artisan not found", robots: { index: false } };
+    return { title: "Artisan Studio", robots: { index: false } };
   }
   const name = shopNameOf(profile);
   const rawBio = profile.artisan.storeBio?.trim() ?? "";

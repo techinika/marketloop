@@ -6,6 +6,9 @@ import { useParams } from "next/navigation";
 
 import { formatPrice, mediaUrl } from "@/lib/api";
 import { adminFetchOrder, adminForceRelease, adminMarkRefunded } from "@/lib/admin";
+import { invoiceFromAdminDetail } from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import type { AdminOrderDetail, EscrowStatus } from "@/types";
 import { cn } from "@/lib/cn";
 import { RatingBadge } from "@/components/ui/Rating";
@@ -38,6 +41,7 @@ export default function AdminOrderDetailPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   const load = async () => {
     setError(null);
@@ -127,9 +131,18 @@ export default function AdminOrderDetailPage() {
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Order {order.id.slice(0, 8)}</h1>
-        <span className={cn("badge", STATUS_BADGE[order.escrowStatus])}>
-          {order.escrowStatus.replace("_", " ")}
-        </span>
+        <div className="flex items-center gap-2.5">
+          <span className={cn("badge", STATUS_BADGE[order.escrowStatus])}>
+            {order.escrowStatus.replace("_", " ")}
+          </span>
+          <button
+            type="button"
+            onClick={() => setInvoiceOpen(true)}
+            className="btn btn-secondary min-h-[38px] px-3.5 text-xs"
+          >
+            View / Print Invoice
+          </button>
+        </div>
       </div>
 
       {order.hasDispute === true && (
@@ -360,6 +373,14 @@ export default function AdminOrderDetailPage() {
           </ul>
         )}
       </section>
+
+      <DocumentModal
+        open={invoiceOpen}
+        title={`Invoice · Order ${order.id.slice(0, 8)}`}
+        onClose={() => setInvoiceOpen(false)}
+      >
+        <InvoiceSheet invoice={invoiceFromAdminDetail(data)} />
+      </DocumentModal>
     </div>
   );
 }

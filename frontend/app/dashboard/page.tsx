@@ -11,16 +11,25 @@ import { useSession } from "@/components/SessionContext";
 import {
   deleteLocalListing,
   getLocalOrders,
+  getLocalStorefrontProfile,
   updateLocalOrderStatus,
   type LocalOrder,
 } from "@/lib/localMarket";
 import { fetchMyOrders, fetchSalesOrders } from "@/lib/orders";
-import { fetchMyListings, updateProduct } from "@/lib/products";
+import { fetchArtisanProfile, fetchMyListings, updateProduct } from "@/lib/products";
 import {
   buildSellerReport,
   downloadOrdersCsv,
   type ReportPeriod,
 } from "@/lib/reports";
+import {
+  invoiceFromLocalOrder,
+  invoiceFromPlatformRecord,
+  type InvoiceData,
+} from "@/lib/invoices";
+import { DocumentModal } from "@/components/documents/DocumentModal";
+import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
+import { SellerReportSheet } from "@/components/documents/SellerReportDocument";
 import type { DashboardOrder, Product } from "@/types";
 import { cn } from "@/lib/cn";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -73,11 +82,32 @@ function DashboardInner() {
   const [apiListings, setApiListings] = useState<Product[] | undefined>(undefined);
   const [apiSales, setApiSales] = useState<DashboardOrder[] | undefined>(undefined);
   const [apiPurchases, setApiPurchases] = useState<DashboardOrder[]>([]);
+  const [storefrontBrand, setStorefrontBrand] = useState<{
+    name: string;
+    storeName: string;
+    logoUrl?: string | null;
+    region?: string | null;
+  } | null>(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync local orders
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync local orders and storefront profile
     setLocalOrders(getLocalOrders());
-  }, [refreshTick]);
+    const localProfile = getLocalStorefrontProfile();
+    if (localProfile) {
+      setStorefrontBrand({
+        name: localProfile.artisanName?.trim() || user?.name || "Artisan",
+        storeName:
+          localProfile.storeName?.trim() ||
+          localProfile.artisanName?.trim() ||
+          user?.name ||
+          "Your Craft Studio",
+        logoUrl: localProfile.logoUrl ?? user?.photoUrl ?? null,
+        region: localProfile.storeRegion ?? null,
+      });
+    }
+  }, [refreshTick, user]);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,11 +116,22 @@ function DashboardInner() {
       fetchMyListings().catch(() => undefined),
       fetchSalesOrders().catch(() => undefined),
       fetchMyOrders().catch(() => [] as DashboardOrder[]),
-    ]).then(([listingsData, salesData, purchasesData]) => {
+      fetchArtisanProfile(firebaseUser.uid).catch(() => null),
+    ]).then(([listingsData, salesData, purchasesData, profileData]) => {
       if (cancelled) return;
       setApiListings(listingsData);
       setApiSales(salesData);
       setApiPurchases(purchasesData);
+      if (profileData?.artisan) {
+        const a = profileData.artisan;
+        const localProfile = getLocalStorefrontProfile();
+        setStorefrontBrand({
+          name: localProfile?.artisanName?.trim() || a.name,
+          storeName: a.storeName?.trim() || localProfile?.storeName?.trim() || a.name,
+          logoUrl: a.photoUrl ?? localProfile?.logoUrl ?? null,
+          region: a.storeRegion ?? localProfile?.storeRegion ?? null,
+        });
+      }
     });
     return () => {
       cancelled = true;
@@ -102,15 +143,26 @@ function DashboardInner() {
     else router.push(`/dashboard?tab=${nextTab}`);
   };
 
+  const resolvedSellerBrand = useMemo(
+    () => ({
+      name: storefrontBrand?.name ?? user?.name ?? "Artisan",
+      storeName: storefrontBrand?.storeName ?? user?.name ?? "Your Craft Studio",
+      logoUrl: storefrontBrand?.logoUrl ?? user?.photoUrl ?? null,
+      region: storefrontBrand?.region ?? null,
+    }),
+    [storefrontBrand, user],
+  );
+
   const report = useMemo(() => {
     void refreshTick;
     return buildSellerReport({
       period,
       userUid: user?.uid ?? null,
+      sellerBrand: resolvedSellerBrand,
       apiListings,
       apiSales,
     });
-  }, [period, user, apiListings, apiSales, refreshTick]);
+  }, [period, user, resolvedSellerBrand, apiListings, apiSales, refreshTick]);
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -226,6 +278,15 @@ function DashboardInner() {
                 </button>
               ))}
             </div>
+          )}
+          {tab === "overview" && (
+            <button
+              type="button"
+              onClick={() => setReportModalOpen(true)}
+              className="btn btn-secondary min-h-[42px] px-4 text-sm"
+            >
+              Print / Save Report
+            </button>
           )}
           {tab !== "purchases" && (
             <button
@@ -376,16 +437,29 @@ function DashboardInner() {
                         </div>
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-mono text-muted">{order.id}</span>
-                          <span className="tabular-nums-price font-semibold text-foreground">
-                            Net {formatPrice(order.sellerNet, order.currency)}
-                          </span>
+                          <div className="flex items-center gap-3">
+                            <span className="tabular-nums-price font-semibold text-foreground">
+                              Net {formatPrice(order.sellerNet, order.currency)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveInvoice(
+                                  invoiceFromPlatformRecord(order, "seller", resolvedSellerBrand),
+                                )
+                              }
+                              className="font-medium text-accent hover:underline"
+                            >
+                              Invoice
+                            </button>
+                          </div>
                         </div>
                       </li>
                     );
                   })}
                 </ul>
                 <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[760px] text-left text-sm">
+                  <table className="w-full min-w-[820px] text-left text-sm">
                     <thead className="border-b border-border bg-background text-xs font-medium text-muted">
                       <tr>
                         <th className="px-6 py-3">Order</th>
@@ -395,7 +469,8 @@ function DashboardInner() {
                         <th className="px-4 py-3 text-right">Qty</th>
                         <th className="px-4 py-3 text-right">Gross</th>
                         <th className="px-4 py-3 text-right">Net Payout</th>
-                        <th className="px-6 py-3">Status</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-6 py-3 text-right">Invoice</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -427,8 +502,21 @@ function DashboardInner() {
                             <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
                               {formatPrice(order.sellerNet, order.currency)}
                             </td>
-                            <td className={cn("px-6 py-3 text-xs font-medium", statusMeta.cls)}>
+                            <td className={cn("px-4 py-3 text-xs font-medium", statusMeta.cls)}>
                               {statusMeta.text}
+                            </td>
+                            <td className="px-6 py-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveInvoice(
+                                    invoiceFromPlatformRecord(order, "seller", resolvedSellerBrand),
+                                  )
+                                }
+                                className="text-xs font-medium text-accent hover:underline"
+                              >
+                                Invoice
+                              </button>
                             </td>
                           </tr>
                         );
@@ -845,17 +933,24 @@ function DashboardInner() {
                     })}
                   </ul>
 
-                  {order.status !== "delivered" && (
-                    <div className="mt-4 flex justify-end border-t border-border pt-3.5">
+                  <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveInvoice(invoiceFromLocalOrder(order, "buyer"))}
+                      className="btn btn-secondary h-9 px-4 text-xs"
+                    >
+                      Invoice
+                    </button>
+                    {order.status !== "delivered" && (
                       <button
                         type="button"
                         onClick={() => handleConfirmDelivery(order.id)}
-                        className="btn btn-secondary h-9 px-4 text-xs"
+                        className="btn btn-primary h-9 px-4 text-xs"
                       >
                         Confirm delivery & release payment
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </li>
               ))}
 
@@ -883,6 +978,31 @@ function DashboardInner() {
           )}
         </div>
       )}
+
+      <DocumentModal
+        open={reportModalOpen}
+        title="Studio Earnings & Sales Report"
+        onClose={() => setReportModalOpen(false)}
+      >
+        <SellerReportSheet
+          report={report}
+          period={period}
+          sellerBrand={{
+            storeName: resolvedSellerBrand.storeName,
+            artisanName: resolvedSellerBrand.name,
+            logoUrl: resolvedSellerBrand.logoUrl,
+            region: resolvedSellerBrand.region,
+          }}
+        />
+      </DocumentModal>
+
+      <DocumentModal
+        open={Boolean(activeInvoice)}
+        title={activeInvoice ? `Invoice · ${activeInvoice.invoiceNumber}` : "Invoice"}
+        onClose={() => setActiveInvoice(null)}
+      >
+        {activeInvoice && <InvoiceSheet invoice={activeInvoice} />}
+      </DocumentModal>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useSession } from "@/components/SessionContext";
 import { useCart } from "@/components/CartContext";
 import { NotificationBell } from "@/components/NotificationBell";
+import { HandiLogo } from "@/components/BrandMark";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/cn";
 
@@ -207,8 +208,9 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-surface/95 px-4 backdrop-blur-sm sm:px-8">
-        <Link href="/" className="heading text-lg text-foreground">
-          Handi
+        <Link href="/" className="heading inline-flex items-center gap-2 text-lg text-foreground">
+          <HandiLogo size={22} />
+          <span>Handi</span>
         </Link>
         <Link href="/" className="text-sm font-medium text-secondary hover:text-foreground">
           ← Storefront
@@ -336,10 +338,11 @@ export function WorkspaceShell({
         <div className="space-y-6 overflow-y-auto">
           <div className="flex items-center justify-between px-2 pt-1">
             <div>
-              <Link href="/" className="heading text-xl text-foreground">
-                Handi
+              <Link href="/" className="heading inline-flex items-center gap-2 text-xl text-foreground">
+                <HandiLogo size={24} />
+                <span>Handi</span>
               </Link>
-              <p className="text-xs text-muted">
+              <p className="mt-0.5 text-xs text-muted">
                 {mode === "admin" ? "Super Admin" : "Seller Studio"}
               </p>
             </div>
@@ -399,8 +402,9 @@ export function WorkspaceShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-surface/95 px-4 backdrop-blur-sm lg:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Link href={mode === "admin" ? "/admin" : "/dashboard"} className="heading text-lg text-foreground whitespace-nowrap">
-              {mode === "admin" ? "Handi Admin" : "Handi Studio"}
+            <Link href={mode === "admin" ? "/admin" : "/dashboard"} className="heading inline-flex items-center gap-2 text-lg text-foreground whitespace-nowrap">
+              <HandiLogo size={22} />
+              <span>{mode === "admin" ? "Handi Admin" : "Handi Studio"}</span>
             </Link>
           </div>
 

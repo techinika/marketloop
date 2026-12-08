@@ -5,44 +5,46 @@ import Link from "next/link";
 
 import { ProductCard } from "@/components/ExploreFeed";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { getLocalListings } from "@/lib/localMarket";
+import {
+  getLocalListings,
+  getLocalStorefrontProfile,
+  type LocalStorefrontProfile,
+} from "@/lib/localMarket";
+import { mediaUrl } from "@/lib/publicApi";
 import type { Product } from "@/types";
 
-const STORE_PROFILE_KEY = "handi_storefront_profile_v1";
-
-interface LocalProfile {
-  storeName?: string;
-  storeRegion?: string;
-  storeBio?: string;
-  specialties?: string[];
-}
-
 export function LocalStorefrontBanner({ uid }: { uid: string }) {
-  const [profile, setProfile] = useState<LocalProfile | null>(null);
+  const [profile, setProfile] = useState<LocalStorefrontProfile | null>(null);
 
   useEffect(() => {
     if (uid !== "local-studio") return;
-    try {
-      const raw = window.localStorage.getItem(STORE_PROFILE_KEY);
-      if (raw) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- sync client storefront profile
-        setProfile(JSON.parse(raw) as LocalProfile);
-      }
-    } catch {
-      // Ignore storage error
-    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync client storefront profile
+    setProfile(getLocalStorefrontProfile());
   }, [uid]);
 
   if (!profile) return null;
 
   return (
     <div className="mt-3 space-y-2">
-      {(profile.storeName || profile.storeRegion) && (
-        <p className="text-xs font-medium text-accent-strong">
-          {profile.storeName || "Your Craft Studio"}
-          {profile.storeRegion ? ` · ${profile.storeRegion}` : ""}
-        </p>
-      )}
+      <div className="flex items-center gap-3">
+        {profile.logoUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={mediaUrl(profile.logoUrl)}
+            alt={profile.storeName || "Studio logo"}
+            className="size-10 shrink-0 rounded-xl border border-border object-cover"
+          />
+        )}
+        {(profile.storeName || profile.storeRegion || profile.artisanName) && (
+          <p className="text-xs font-medium text-accent-strong">
+            {profile.storeName || "Your Craft Studio"}
+            {profile.artisanName && profile.artisanName !== profile.storeName
+              ? ` · ${profile.artisanName}`
+              : ""}
+            {profile.storeRegion ? ` · ${profile.storeRegion}` : ""}
+          </p>
+        )}
+      </div>
       {profile.storeBio && (
         <p className="max-w-2xl text-base leading-7 text-secondary">
           {profile.storeBio}
