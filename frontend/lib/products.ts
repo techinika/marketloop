@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/api";
-import { publicFetch } from "@/lib/publicApi";
+import { ApiError, publicFetch } from "@/lib/publicApi";
+import { DUMMY_PRODUCTS, dummyArtisan } from "@/lib/dummyData";
 import type {
   ArtisanProfile,
   ArtisanStorefront,
@@ -82,6 +83,64 @@ export async function createProduct(input: ProductInput): Promise<Product> {
   return res.product;
 }
 
+function filterDummyFeed(filters: FeedFilters): ProductFeed {
+  let items = [...DUMMY_PRODUCTS];
+  if (filters.category) {
+    items = items.filter((p) => p.category === filters.category);
+  }
+  if (filters.currency) {
+    items = items.filter((p) => p.priceCurrency === filters.currency);
+  }
+  if (filters.isBiddingEnabled !== undefined) {
+    items = items.filter((p) => p.isBiddingEnabled === filters.isBiddingEnabled);
+  }
+  if (filters.productType) {
+    items = items.filter((p) => p.productType === filters.productType);
+  }
+  if (filters.region) {
+    const target = filters.region.toLowerCase();
+    items = items.filter((p) => (p.region ?? "").toLowerCase().includes(target));
+  }
+  if (filters.tags?.length) {
+    const wanted = new Set(filters.tags.map((t) => t.toLowerCase()));
+    items = items.filter((p) => (p.tags ?? []).some((t) => wanted.has(t.toLowerCase())));
+  }
+  if (filters.materials?.length) {
+    const wanted = new Set(filters.materials.map((m) => m.toLowerCase()));
+    items = items.filter((p) => (p.materials ?? []).some((m) => wanted.has(m.toLowerCase())));
+  }
+  if (filters.search) {
+    const q = filters.search.toLowerCase();
+    items = items.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        (p.tags ?? []).some((t) => t.toLowerCase().includes(q)),
+    );
+  }
+  if (filters.priceMin !== undefined) {
+    items = items.filter((p) => p.priceAmount >= filters.priceMin!);
+  }
+  if (filters.priceMax !== undefined) {
+    items = items.filter((p) => p.priceAmount <= filters.priceMax!);
+  }
+  if (filters.sortBy === "price_asc") {
+    items.sort((a, b) => a.priceAmount - b.priceAmount);
+  } else if (filters.sortBy === "price_desc") {
+    items.sort((a, b) => b.priceAmount - a.priceAmount);
+  }
+  const page = filters.page ?? 1;
+  const pageSize = filters.pageSize ?? 20;
+  const start = (page - 1) * pageSize;
+  const slice = items.slice(start, start + pageSize);
+  return {
+    products: slice,
+    page,
+    pageSize,
+    hasMore: start + slice.length < items.length,
+  };
+}
+
 /** Public Explore feed with filters + pagination. */
 export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed> {
   const params = new URLSearchParams();
@@ -101,7 +160,12 @@ export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed>
   params.set("page", String(filters.page ?? 1));
   params.set("pageSize", String(filters.pageSize ?? 20));
   const qs = params.toString();
-  return publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`);
+  try {
+    return await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    return filterDummyFeed(filters);
+  }
 }
 
 /** Public artisan storefront: profile + active listings. */
@@ -141,12 +205,44 @@ export async function updateArtisanProfile(
 
 /** Public product detail + artisan summary. */
 export async function fetchProduct(id: string): Promise<ProductDetail> {
-  return publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`);
+  try {
+    return await publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (!(err instanceof ApiError)) {
+      const demoProduct = DUMMY_PRODUCTS.find((p) => p.id === id);
+      if (demoProduct) {
+        const artisan = dummyArtisan(demoProduct.artisanId);
+        return {
+          product: demoProduct,
+          artisan: {
+            uid: artisan?.uid ?? demoProduct.artisanId,
+            name: artisan?.storeName ?? artisan?.name ?? "Rwandan Artisan",
+            photoUrl: artisan?.photoUrl ?? null,
+            avgRating: artisan?.avgRating ?? null,
+            ratingCount: artisan?.ratingCount ?? 0,
+            verificationStatus: artisan?.isVerifiedSeller ? "verified" : "unverified",
+            phoneVerified: artisan?.isVerifiedSeller ?? false,
+          },
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 /** Public bid summary (count + highest). */
 export async function fetchBidSummary(productId: string): Promise<BidSummary> {
-  return publicFetch<BidSummary>(`/products/${encodeURIComponent(productId)}/bids`);
+  try {
+    return await publicFetch<BidSummary>(`/products/${encodeURIComponent(productId)}/bids`);
+  } catch (err) {
+    if (!(err instanceof ApiError)) {
+      const demoProduct = DUMMY_PRODUCTS.find((p) => p.id === productId);
+      if (demoProduct) {
+        return { bidCount: 0, highestBid: null, currency: demoProduct.priceCurrency };
+      }
+    }
+    throw err;
+  }
 }
 
 /** Creates or updates the caller's active bid. */
