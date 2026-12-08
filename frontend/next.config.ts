@@ -29,7 +29,7 @@ remotePatterns.push(
 );
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  ...(process.env.VERCEL ? {} : { output: "standalone" }),
   images: { remotePatterns },
 };
 
