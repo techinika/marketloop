@@ -3,10 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice, mediaUrl } from "@/lib/api";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import { createOrder, fetchOrder } from "@/lib/orders";
 import { fetchProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
@@ -73,11 +72,11 @@ function CheckoutBody({
   productIdPromise: Promise<{ productId: string }>;
   searchParamsPromise: Promise<{ amount?: string; currency?: string }>;
 }) {
+  const { firebaseUser: user, openAuthSheet } = useSession();
   const [productId, setProductId] = useState<string | null>(null);
   const [queryAmount, setQueryAmount] = useState<number | null>(null);
   const [queryCurrency, setQueryCurrency] = useState<Currency | null>(null);
 
-  const [user, setUser] = useState<FirebaseUser | null>(null);
   const [detail, setDetail] = useState<ProductDetail | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
   const [phone, setPhone] = useState("");
@@ -114,10 +113,6 @@ function CheckoutBody({
       cancelled = true;
     };
   }, [productIdPromise, searchParamsPromise]);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => setUser(nextUser));
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -291,17 +286,21 @@ function CheckoutBody({
   const payableNow = paymentPlan === "deposit" ? totalPaid / 2 : totalPaid;
 
   return (
-    <div className="container-page flex justify-center py-10 sm:py-16">
+    <div className="container-page flex justify-center py-10 pb-24 sm:py-16 lg:pb-16">
       <div className="card w-full max-w-lg p-6 sm:p-8">
         {!user ? (
           <div className="text-center">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">Checkout</h1>
-            <p className="mt-3 text-sm text-secondary">
-              <Link href="/" className="font-medium text-accent-strong underline">
-                Sign in
-              </Link>{" "}
-              to complete your purchase.
+            <p className="mt-2 text-sm text-secondary">
+              Sign in with Google or phone to complete your purchase.
             </p>
+            <button
+              type="button"
+              onClick={() => openAuthSheet("buyer")}
+              className="btn btn-primary mt-5 w-full"
+            >
+              Sign in to continue
+            </button>
           </div>
         ) : !product ? (
           <div className="flex flex-col gap-4 py-6">

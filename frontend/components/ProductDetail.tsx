@@ -206,7 +206,7 @@ export function ProductDetail({
   };
 
   return (
-    <div className="container-page py-8 sm:py-12">
+    <div className="container-page py-8 pb-24 sm:py-12 lg:pb-12">
       {!initial && (
         <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
           <Link href="/explore" className="hover:text-foreground">

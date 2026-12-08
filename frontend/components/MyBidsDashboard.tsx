@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice, mediaUrl } from "@/lib/api";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import { fetchMyBids, withdrawBid } from "@/lib/products";
 import type { MyBidRow, ProductStatus } from "@/types";
 import { cn } from "@/lib/cn";
@@ -29,16 +28,10 @@ const PRODUCT_STATUS_LABEL: Record<ProductStatus, string> = {
 
 export function MyBidsDashboard() {
   const { toast } = useToast();
-  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const { firebaseUser: user, openAuthSheet } = useSession();
   const [bids, setBids] = useState<MyBidRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => {
-      setUser(nextUser);
-    });
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,7 +73,7 @@ export function MyBidsDashboard() {
   };
 
   return (
-    <div className="container-page max-w-3xl py-8 sm:py-12">
+    <div className="container-page max-w-3xl py-8 pb-24 sm:py-12 lg:pb-12">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">My Bids</h1>
       <p className="mt-1 text-sm text-muted">Offers you&apos;ve made across the marketplace, newest first.</p>
 
@@ -91,9 +84,13 @@ export function MyBidsDashboard() {
             title="Sign in to see your offers"
             description="Your bids across the marketplace will show up here."
           >
-            <Link href="/" className="btn btn-primary">
+            <button
+              type="button"
+              onClick={() => openAuthSheet("buyer")}
+              className="btn btn-primary"
+            >
               Sign in
-            </Link>
+            </button>
           </EmptyState>
         </div>
       ) : bids === null ? (

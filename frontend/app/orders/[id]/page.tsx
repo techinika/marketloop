@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice, mediaUrl } from "@/lib/api";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import {
   confirmDelivery,
   fetchCanConfirm,
@@ -96,8 +95,8 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
 
 function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   const { toast } = useToast();
+  const { firebaseUser: user, openAuthSheet } = useSession();
   const [orderId, setOrderId] = useState<string | null>(null);
-  const [user, setUser] = useState<FirebaseUser | null>(null);
   const [detail, setDetail] = useState<OrderDetail | null>(null);
   const [fullProduct, setFullProduct] = useState<Product | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,10 +130,6 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
       cancelled = true;
     };
   }, [idPromise]);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => setUser(nextUser));
-  }, []);
 
   const loadOrder = useCallback(async () => {
     if (!orderId || !user) return;
@@ -343,15 +338,19 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
 
   if (!user) {
     return (
-      <div className="container-page py-16">
+      <div className="container-page py-16 pb-24">
         <EmptyState
           icon="inbox"
           title="Sign in to view this order"
           description="You need to be signed in as the customer or artisan to see this order."
         >
-          <Link href="/" className="btn btn-primary">
+          <button
+            type="button"
+            onClick={() => openAuthSheet("buyer")}
+            className="btn btn-primary"
+          >
             Sign in
-          </Link>
+          </button>
         </EmptyState>
       </div>
     );
@@ -396,7 +395,7 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   const cancellationPending = order.cancellationRequest?.artisanDecision === "pending";
 
   return (
-    <div className="container-page max-w-2xl py-10 sm:py-14">
+    <div className="container-page max-w-2xl py-10 pb-24 sm:py-14 lg:pb-14">
       <div className="card p-6 sm:p-8">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">
           Order {order.id.slice(0, 8)}

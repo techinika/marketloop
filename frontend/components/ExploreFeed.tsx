@@ -163,7 +163,7 @@ export function ExploreFeed({
     (filters.productType !== "" ? 1 : 0);
 
   return (
-    <div className="container-page py-10 sm:py-14">
+    <div className="container-page py-8 pb-24 sm:py-12 lg:pb-14">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="heading text-3xl text-foreground sm:text-4xl">
@@ -209,7 +209,7 @@ export function ExploreFeed({
               type="button"
               onClick={() => set("category", cat)}
               className={cn(
-                "h-9 shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "min-h-[42px] shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
                 active
                   ? "bg-foreground text-surface"
                   : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",
@@ -227,7 +227,7 @@ export function ExploreFeed({
               type="button"
               onClick={() => set("category", cat)}
               className={cn(
-                "h-9 shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "min-h-[42px] shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
                 active
                   ? "bg-foreground text-surface"
                   : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",
@@ -418,14 +418,14 @@ export function ProductCard({ product }: { product: Product }) {
             <button
               type="button"
               onClick={handleQuickAdd}
-              className="btn btn-secondary h-9 px-3.5 text-xs"
+              className="btn btn-secondary min-h-[44px] px-3.5 text-xs"
             >
               Add to bag
             </button>
           ) : (
             <Link
               href={`/product/${product.id}`}
-              className="btn btn-secondary h-9 px-3.5 text-xs"
+              className="btn btn-secondary min-h-[44px] px-3.5 text-xs"
             >
               View
             </Link>

@@ -132,13 +132,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const user = useMemo<SessionUser | null>(() => {
     if (firebaseUser) {
       const isAdmin = backendProfile?.isAdmin === true || instantAccount?.role === "admin";
+      const isSeller = isAdmin || instantAccount?.role === "seller";
       return {
         uid: firebaseUser.uid,
         name: firebaseUser.displayName ?? firebaseUser.email ?? "Handi Member",
         email: firebaseUser.email ?? "",
         photoUrl: firebaseUser.photoURL,
-        role: isAdmin ? "admin" : instantAccount?.role === "seller" ? "seller" : "buyer",
-        isSeller: true,
+        role: isAdmin ? "admin" : isSeller ? "seller" : "buyer",
+        isSeller,
         isAdmin,
         authMode: "firebase",
       };

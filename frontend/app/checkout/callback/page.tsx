@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice } from "@/lib/api";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import { fetchOrder } from "@/lib/orders";
 import type { Order } from "@/types";
 import { cn } from "@/lib/cn";
@@ -29,8 +28,8 @@ export default function CheckoutCallbackPage({
 }: {
   searchParams: Promise<{ orderId?: string; OrderTrackingId?: string; OrderMerchantReference?: string }>;
 }) {
+  const { firebaseUser: user, openAuthSheet } = useSession();
   const [orderId, setOrderId] = useState<string | null>(null);
-  const [user, setUser] = useState<FirebaseUser | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState(false);
@@ -48,10 +47,6 @@ export default function CheckoutCallbackPage({
       cancelled = true;
     };
   }, [searchParams]);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => setUser(nextUser));
-  }, []);
 
   // Poll the order until payment settles (IPN updates escrowStatus server-side).
   useEffect(() => {
@@ -81,17 +76,21 @@ export default function CheckoutCallbackPage({
   const success = order && (order.escrowStatus === "held" || order.escrowStatus === "released");
 
   return (
-    <div className="container-page flex justify-center py-16">
+    <div className="container-page flex justify-center py-16 pb-24">
       <div className="card w-full max-w-lg p-8 text-center">
         {!user ? (
           <>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">Finishing up</h1>
-            <p className="mt-3 text-sm text-secondary">
-              <Link href="/" className="font-medium text-accent-strong underline">
-                Sign in
-              </Link>{" "}
-              to confirm your payment.
+            <p className="mt-2 text-sm text-secondary">
+              Sign in to confirm your payment status.
             </p>
+            <button
+              type="button"
+              onClick={() => openAuthSheet("buyer")}
+              className="btn btn-primary mt-5 w-full"
+            >
+              Sign in
+            </button>
           </>
         ) : error && !order ? (
           <>

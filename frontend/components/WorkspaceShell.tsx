@@ -234,7 +234,11 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
             {mode === "admin" ? "Super Admin Authorization" : "Artisan Workspace"}
           </p>
           <h1 className="heading mt-2 text-2xl text-foreground sm:text-3xl">
-            {mode === "admin" ? "Authorize Admin Console" : "Sign in to Seller Studio"}
+            {mode === "admin"
+              ? "Authorize Admin Console"
+              : user
+                ? "Open your Seller Studio"
+                : "Sign in to Seller Studio"}
           </h1>
           <p className="mt-2 text-sm leading-6 text-secondary">
             {mode === "admin"
@@ -265,6 +269,25 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
                 >
                   Switch account
                 </button>
+              </>
+            ) : mode === "seller" && user && !user.isSeller ? (
+              <>
+                <div className="rounded-xl border border-border bg-background px-4 py-3 text-xs text-secondary">
+                  Signed in as <span className="font-semibold text-foreground">{user.name}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    upgradeRole("seller");
+                    toast({ title: "Seller Studio activated" });
+                  }}
+                  className="btn btn-primary min-h-[48px] w-full"
+                >
+                  Activate Artisan Studio
+                </button>
+                <Link href="/orders" className="btn btn-secondary min-h-[44px] w-full">
+                  View my buyer orders
+                </Link>
               </>
             ) : (
               <>
@@ -313,7 +336,7 @@ export function WorkspaceShell({
     );
   }
 
-  const authorized = mode === "admin" ? Boolean(user?.isAdmin) : Boolean(user);
+  const authorized = mode === "admin" ? Boolean(user?.isAdmin) : Boolean(user?.isSeller);
 
   if (!authorized || !user) {
     return <WorkspaceAuthGate mode={mode} />;

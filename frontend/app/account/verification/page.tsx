@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 
-import { useMe } from "@/lib/useMe";
+import { useSession } from "@/components/SessionContext";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import {
@@ -42,7 +41,7 @@ function formatDate(iso: string | null | undefined): string | null {
 }
 
 export default function VerificationPage() {
-  const { firebaseUser: user } = useMe();
+  const { firebaseUser: user, openAuthSheet } = useSession();
   const { toast } = useToast();
 
   const [state, setState] = useState<VerificationState | null>(null);
@@ -196,15 +195,19 @@ export default function VerificationPage() {
 
   if (!user) {
     return (
-      <div className="container-page max-w-3xl py-10 sm:py-14">
+      <div className="container-page max-w-3xl py-10 pb-24 sm:py-14 lg:pb-14">
         <EmptyState
           icon="inbox"
           title="Sign in to verify your identity"
           description="Verify your phone and ID to build trust with buyers and artisans."
         >
-          <Link href="/" className="btn btn-primary">
+          <button
+            type="button"
+            onClick={() => openAuthSheet("seller")}
+            className="btn btn-primary"
+          >
             Sign in
-          </Link>
+          </button>
         </EmptyState>
       </div>
     );
@@ -212,7 +215,7 @@ export default function VerificationPage() {
 
   if (loadError && !state) {
     return (
-      <div className="container-page max-w-3xl py-10 sm:py-14">
+      <div className="container-page max-w-3xl py-10 pb-24 sm:py-14 lg:pb-14">
         <p className="text-sm text-danger">{loadError}</p>
       </div>
     );
@@ -224,7 +227,7 @@ export default function VerificationPage() {
   const verified = state?.verificationStatus === "verified";
 
   return (
-    <div className="container-page max-w-3xl py-10 sm:py-14">
+    <div className="container-page max-w-3xl py-10 pb-24 sm:py-14 lg:pb-14">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">Verification</h1>
       <p className="mt-1 text-sm text-muted">
         Confirm your phone and identity so buyers can trust you at a glance.

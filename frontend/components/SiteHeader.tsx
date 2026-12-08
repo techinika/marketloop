@@ -7,13 +7,6 @@ import { cn } from "@/lib/cn";
 import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 
-const STOREFRONT_LINKS = [
-  { href: "/explore", label: "Discover" },
-  { href: "/artisan", label: "Artisans" },
-  { href: "/sell/new", label: "Sell Craft" },
-  { href: "/dashboard", label: "My Studio" },
-];
-
 function isWorkspaceRoute(pathname: string): boolean {
   return (
     pathname.startsWith("/admin") ||
@@ -31,6 +24,26 @@ export function SiteHeader() {
   if (isWorkspaceRoute(pathname)) {
     return null;
   }
+
+  const navLinks = user
+    ? user.isSeller
+      ? [
+          { href: "/explore", label: "Discover" },
+          { href: "/artisan", label: "Artisans" },
+          { href: "/orders", label: "My Orders" },
+          { href: "/dashboard", label: "My Studio" },
+        ]
+      : [
+          { href: "/explore", label: "Discover" },
+          { href: "/artisan", label: "Artisans" },
+          { href: "/orders", label: "My Orders" },
+          { href: "/sell/new", label: "Start Selling" },
+        ]
+    : [
+        { href: "/explore", label: "Discover" },
+        { href: "/artisan", label: "Artisans" },
+        { href: "/sell/new", label: "Start Selling" },
+      ];
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
@@ -97,7 +110,7 @@ export function SiteHeader() {
         </Link>
 
         <nav className="flex items-center gap-7" aria-label="Main">
-          {STOREFRONT_LINKS.map((link) => {
+          {navLinks.map((link) => {
             const active =
               link.href === "/explore"
                 ? pathname === "/explore" || pathname.startsWith("/c/")

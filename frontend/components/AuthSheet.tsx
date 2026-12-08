@@ -130,32 +130,55 @@ export function AuthSheet() {
 
             <nav className="grid gap-1.5" aria-label="Account shortcuts">
               <Link
-                href="/dashboard?tab=purchases"
+                href="/orders"
                 onClick={closeAuthSheet}
                 className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-foreground hover:bg-surface-muted"
               >
-                <span>My Orders & Delivery</span>
+                <span>My Orders &amp; Delivery</span>
                 <span className="text-muted">→</span>
               </Link>
               <Link
-                href="/dashboard"
-                onClick={() => {
-                  if (!user.isSeller) upgradeRole("seller");
-                  closeAuthSheet();
-                }}
-                className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-foreground hover:bg-surface-muted"
-              >
-                <span>Seller Studio & Earnings</span>
-                <span className="text-muted">→</span>
-              </Link>
-              <Link
-                href="/sell/new"
+                href="/my-bids"
                 onClick={closeAuthSheet}
                 className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-foreground hover:bg-surface-muted"
               >
-                <span>List a New Craft</span>
+                <span>My Offers</span>
                 <span className="text-muted">→</span>
               </Link>
+              {user.isSeller ? (
+                <>
+                  <Link
+                    href="/dashboard"
+                    onClick={closeAuthSheet}
+                    className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-foreground hover:bg-surface-muted"
+                  >
+                    <span>Seller Studio &amp; Earnings</span>
+                    <span className="text-muted">→</span>
+                  </Link>
+                  <Link
+                    href="/sell/new"
+                    onClick={closeAuthSheet}
+                    className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-foreground hover:bg-surface-muted"
+                  >
+                    <span>List a New Craft</span>
+                    <span className="text-muted">→</span>
+                  </Link>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    upgradeRole("seller");
+                    closeAuthSheet();
+                    router.push("/sell/new");
+                    toast({ title: "Artisan Studio activated" });
+                  }}
+                  className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-left text-sm font-medium text-foreground hover:bg-surface-muted"
+                >
+                  <span>Start Selling Crafts</span>
+                  <span className="text-muted">→</span>
+                </button>
+              )}
               {user.isAdmin ? (
                 <Link
                   href="/admin"

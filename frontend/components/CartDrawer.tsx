@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -33,14 +33,28 @@ export function CartDrawer() {
     }
   }, [isOpen, user]);
 
+  const handleClose = useCallback(() => {
+    if (step === "receipt") {
+      setStep("bag");
+      setPlacedOrder(null);
+    }
+    setError(null);
+    closeCart();
+  }, [step, closeCart]);
+
   useEffect(() => {
     if (!isOpen) return;
+    if (items.length > 0 && step === "receipt") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- show new bag items instead of stale receipt
+      setStep("bag");
+      setPlacedOrder(null);
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeCart();
+      if (e.key === "Escape") handleClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, closeCart]);
+  }, [isOpen, items.length, step, handleClose]);
 
   if (!isOpen) return null;
 
@@ -57,15 +71,6 @@ export function CartDrawer() {
     0,
   );
   const total = subtotal + deliveryFee;
-
-  const handleClose = () => {
-    if (step === "receipt") {
-      setStep("bag");
-      setPlacedOrder(null);
-    }
-    setError(null);
-    closeCart();
-  };
 
   const handlePlaceOrder = (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,7 +206,7 @@ export function CartDrawer() {
 
               <div className="flex flex-col gap-2.5 pt-2">
                 <Link
-                  href="/dashboard?tab=purchases"
+                  href="/orders"
                   onClick={handleClose}
                   className="btn btn-primary w-full"
                 >

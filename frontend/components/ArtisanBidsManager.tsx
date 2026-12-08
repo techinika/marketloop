@@ -3,10 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice } from "@/lib/api";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import { acceptBid, fetchProduct, fetchArtisanBids } from "@/lib/products";
 import type { Product, ArtisanBidRow } from "@/types";
 import { useToast } from "@/components/ui/Toast";
@@ -19,17 +18,11 @@ export function ArtisanBidsManager() {
   const id = params.id;
   const { toast } = useToast();
 
-  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const { firebaseUser: user, openAuthSheet } = useSession();
   const [product, setProduct] = useState<Product | null>(null);
   const [bids, setBids] = useState<ArtisanBidRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => {
-      setUser(nextUser);
-    });
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,7 +69,7 @@ export function ArtisanBidsManager() {
   };
 
   return (
-    <div className="container-page max-w-3xl py-8 sm:py-12">
+    <div className="max-w-3xl">
       <Link
         href="/sell/my-listings"
         className="text-sm font-medium text-secondary transition-colors hover:text-foreground"
@@ -102,9 +95,13 @@ export function ArtisanBidsManager() {
             title="Sign in to manage offers"
             description="You need to sign in to accept offers on your listing."
           >
-            <Link href="/" className="btn btn-primary">
+            <button
+              type="button"
+              onClick={() => openAuthSheet("seller")}
+              className="btn btn-primary"
+            >
               Sign in
-            </Link>
+            </button>
           </EmptyState>
         </div>
       ) : bids === null ? (

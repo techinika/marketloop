@@ -1,0 +1,214 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import {
+  getLocalOrders,
+  updateLocalOrderStatus,
+  type LocalOrder,
+} from "@/lib/localMarket";
+import { fetchMyOrders } from "@/lib/orders";
+import { useSession } from "@/components/SessionContext";
+import type { DashboardOrder } from "@/types";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { useToast } from "@/components/ui/Toast";
+
+function formatDate(iso: string): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export default function BuyerOrdersPage() {
+  const { toast } = useToast();
+  const { user, firebaseUser, openAuthSheet } = useSession();
+
+  const [localOrders, setLocalOrders] = useState<LocalOrder[]>([]);
+  const [apiOrders, setApiOrders] = useState<DashboardOrder[]>([]);
+  const [loadingApi, setLoadingApi] = useState(false);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate bag orders from localStorage
+    setLocalOrders(getLocalOrders());
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseUser) return;
+    let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- track loading while fetching orders
+    setLoadingApi(true);
+    void fetchMyOrders()
+      .then((rows) => {
+        if (!cancelled) setApiOrders(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setApiOrders([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingApi(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser]);
+
+  const handleConfirmDelivery = (orderId: string) => {
+    const updated = updateLocalOrderStatus(orderId, "delivered");
+    if (!updated) return;
+    setLocalOrders(getLocalOrders());
+    toast({
+      title: "Delivery confirmed",
+      description: `Payment for ${orderId} has been released to the artisan.`,
+    });
+  };
+
+  const totalCount = localOrders.length + apiOrders.length;
+
+  return (
+    <div className="container-page max-w-4xl py-8 pb-24 sm:py-12 lg:pb-14">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+        <div>
+          <h1 className="heading text-2xl text-foreground sm:text-3xl">My Orders</h1>
+          <p className="mt-1 text-sm text-muted">
+            Track handcrafts in production, delivery progress, and escrow payouts.
+          </p>
+        </div>
+        <Link href="/explore" className="btn btn-secondary min-h-[42px] px-4 text-sm">
+          Browse crafts
+        </Link>
+      </div>
+
+      {loadingApi && totalCount === 0 ? (
+        <div className="mt-6 space-y-3">
+          <div className="skeleton h-28 w-full rounded-xl" />
+          <div className="skeleton h-28 w-full rounded-xl" />
+        </div>
+      ) : totalCount === 0 ? (
+        <div className="mt-8">
+          <EmptyState
+            icon="inbox"
+            title="No orders yet"
+            description={
+              user
+                ? "Pieces you order from your bag appear here so you can track delivery and release payment."
+                : "Sign in to sync past orders or place an order directly from your shopping bag."
+            }
+          >
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link href="/explore" className="btn btn-primary">
+                Discover crafts
+              </Link>
+              {!user && (
+                <button
+                  type="button"
+                  onClick={() => openAuthSheet("buyer")}
+                  className="btn btn-secondary"
+                >
+                  Sign in
+                </button>
+              )}
+            </div>
+          </EmptyState>
+        </div>
+      ) : (
+        <ul className="mt-6 space-y-4">
+          {localOrders.map((order) => (
+            <li key={order.id} className="card p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3.5">
+                <div>
+                  <p className="text-xs text-muted">
+                    {order.id} · {formatDate(order.createdAt)} ·{" "}
+                    {order.paymentMethod === "momo" ? "Mobile Money" : "Card"}
+                  </p>
+                  <p className="mt-0.5 text-sm font-medium text-foreground">
+                    {order.status === "delivered"
+                      ? "Delivered · Payment released"
+                      : order.status === "in_production"
+                        ? "Being crafted · Held in escrow"
+                        : "Confirmed · Held in escrow"}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="tabular-nums-price text-base font-semibold text-foreground">
+                    {formatPrice(order.total, order.currency)}
+                  </p>
+                  <p className="text-xs text-muted">{order.deliveryAddress}</p>
+                </div>
+              </div>
+
+              <ul className="mt-3.5 space-y-2.5">
+                {order.items.map((item, i) => (
+                  <li key={`${item.productId}-${i}`} className="flex items-center gap-3">
+                    {item.image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={mediaUrl(item.image)}
+                        alt={item.title}
+                        className="h-12 w-14 shrink-0 rounded-lg border border-border object-cover"
+                      />
+                    ) : (
+                      <div className="h-12 w-14 shrink-0 rounded-lg bg-surface-muted" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        href={`/product/${item.productId}`}
+                        className="block truncate text-sm font-medium text-foreground hover:underline"
+                      >
+                        {item.title}
+                      </Link>
+                      <p className="text-xs text-muted">
+                        Qty {item.quantity}
+                        {item.note ? ` · Note: ${item.note}` : ""}
+                      </p>
+                    </div>
+                    <span className="tabular-nums-price text-sm text-secondary">
+                      {formatPrice(item.priceAmount * item.quantity, item.currency)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              {order.status !== "delivered" && (
+                <div className="mt-4 flex justify-end border-t border-border pt-3.5">
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmDelivery(order.id)}
+                    className="btn btn-primary min-h-[44px] px-4 text-xs"
+                  >
+                    Confirm delivery &amp; release payment
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+
+          {apiOrders.map((order) => (
+            <li key={order.id} className="card p-5">
+              <Link
+                href={`/orders/${order.id}`}
+                className="flex items-center justify-between gap-4 hover:opacity-85"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-foreground">
+                    {order.product?.title ?? "Handcraft order"}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {formatDate(order.createdAt)} · {order.escrowStatus.replace("_", " ")}
+                  </p>
+                </div>
+                <p className="tabular-nums-price shrink-0 text-sm font-semibold text-foreground">
+                  {formatPrice(order.totalPaid, order.currency)}
+                </p>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

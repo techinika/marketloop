@@ -38,7 +38,7 @@ function BottomNavInner() {
 
   const tabParam = searchParams.get("tab");
   const inAdmin = isAdminPath(pathname) && Boolean(user?.isAdmin);
-  const inSeller = !inAdmin && isSellerPath(pathname) && Boolean(user);
+  const inSeller = !inAdmin && isSellerPath(pathname) && Boolean(user?.isSeller);
 
   const items: NavItem[] = inAdmin
     ? [
@@ -197,7 +197,7 @@ function BottomNavInner() {
             id: "discover",
             label: "Discover",
             href: "/explore",
-            active: pathname === "/explore" || pathname.startsWith("/c/") || pathname.startsWith("/artisan"),
+            active: pathname === "/explore" || pathname.startsWith("/c/"),
             icon: (active) => (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2.1 : 1.75} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
                 <circle cx="11" cy="11" r="8" />
@@ -219,18 +219,48 @@ function BottomNavInner() {
               </svg>
             ),
           },
-          {
-            id: "studio",
-            label: "Studio",
-            href: "/dashboard",
-            active: isSellerPath(pathname),
-            icon: (active) => (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2.1 : 1.75} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
-                <path d="M3 3v18h18" />
-                <path d="m19 9-5 5-4-4-3 3" />
-              </svg>
-            ),
-          },
+          user
+            ? user.isSeller
+              ? {
+                  id: "studio",
+                  label: "Studio",
+                  href: "/dashboard",
+                  active: isSellerPath(pathname),
+                  icon: (active) => (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2.1 : 1.75} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+                      <path d="M3 3v18h18" />
+                      <path d="m19 9-5 5-4-4-3 3" />
+                    </svg>
+                  ),
+                }
+              : {
+                  id: "orders",
+                  label: "Orders",
+                  href: "/orders",
+                  active: pathname.startsWith("/orders"),
+                  icon: (active) => (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2.1 : 1.75} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+                      <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                      <rect width="6" height="4" x="9" y="3" rx="1" />
+                      <path d="M9 12h6" />
+                      <path d="M9 16h4" />
+                    </svg>
+                  ),
+                }
+            : {
+                id: "artisans",
+                label: "Artisans",
+                href: "/artisan",
+                active: pathname.startsWith("/artisan"),
+                icon: (active) => (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2.1 : 1.75} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </svg>
+                ),
+              },
           {
             id: "account",
             label: user ? user.name.split(" ")[0]! : "Sign in",

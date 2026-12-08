@@ -9,15 +9,14 @@ const LINK_GROUPS: Array<{ title: string; links: Array<{ label: string; href: st
     links: [
       { label: "Discover crafts", href: "/explore" },
       { label: "Artisan studios", href: "/artisan" },
-      { label: "My purchases", href: "/dashboard?tab=purchases" },
+      { label: "My orders", href: "/orders" },
     ],
   },
   {
     title: "Sell",
     links: [
-      { label: "Seller Studio", href: "/dashboard" },
-      { label: "List a handcraft", href: "/sell/new" },
-      { label: "My listings", href: "/sell/my-listings" },
+      { label: "Start selling", href: "/sell/new" },
+      { label: "Artisan workspace", href: "/dashboard" },
     ],
   },
   {
