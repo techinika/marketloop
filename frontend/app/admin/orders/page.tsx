@@ -78,25 +78,20 @@ export default function AdminOrdersPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
           <h1 className="heading text-2xl text-foreground sm:text-3xl">Platform Orders</h1>
           <p className="mt-1 text-sm text-muted">
             Every order across the marketplace, escrow status, and payouts.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            onClick={() => downloadOrdersCsv("handi-all-orders.csv", rows)}
-            className="btn btn-secondary h-9 px-3.5 text-xs"
-          >
-            Download CSV
-          </button>
-          <Link href="/admin" className="btn btn-primary h-9 px-3.5 text-xs">
-            Back to reports
-          </Link>
-        </div>
+        <button
+          type="button"
+          onClick={() => downloadOrdersCsv("handi-all-orders.csv", rows)}
+          className="btn btn-primary min-h-[42px] px-4 text-sm"
+        >
+          Export CSV
+        </button>
       </div>
 
       <div className="max-w-xs">

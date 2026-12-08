@@ -1,16 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import type { User as FirebaseUser } from "firebase/auth";
+import { useEffect, useMemo, useState } from "react";
 
-import { formatPrice } from "@/lib/api";
-import { observeAuthState } from "@/lib/firebase";
+import { formatPrice } from "@/lib/publicApi";
+import { useSession } from "@/components/SessionContext";
 import { fetchWallet, withdrawWallet } from "@/lib/wallet";
+import { buildSellerReport } from "@/lib/reports";
 import type { WalletResponse } from "@/types";
 import { cn } from "@/lib/cn";
 import { useToast } from "@/components/ui/Toast";
-import { EmptyState } from "@/components/ui/EmptyState";
 
 const PHONE_RE = /^\+?\d{9,15}$/;
 
@@ -32,39 +30,49 @@ function formatDate(iso: string): string {
 
 export default function WalletPage() {
   const { toast } = useToast();
-  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const { user, firebaseUser } = useSession();
   const [data, setData] = useState<WalletResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    return observeAuthState((nextUser) => setUser(nextUser));
-  }, []);
+  const fallbackWallet = useMemo<WalletResponse>(() => {
+    const report = buildSellerReport({ period: "all", userUid: user?.uid ?? null });
+    return {
+      walletBalance: report.releasedEarningsRwf,
+      transactions: report.orders.slice(0, 6).map((o) => ({
+        id: o.id,
+        userId: user?.uid ?? "local-studio",
+        orderId: o.id,
+        type: "credit" as const,
+        amount: o.sellerNet,
+        currency: o.currency,
+        createdAt: o.createdAt,
+      })),
+    };
+  }, [user?.uid]);
 
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
-      if (!user) {
-        setData(null);
+      if (!firebaseUser) {
+        setData(fallbackWallet);
         return;
       }
       setError(null);
       try {
         const wallet = await fetchWallet();
         if (!cancelled) setData(wallet);
-      } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load your wallet");
-        setData(null);
+      } catch {
+        if (!cancelled) setData(fallbackWallet);
       }
     };
     void run();
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [firebaseUser, fallbackWallet]);
 
   const primaryCurrency = data?.transactions[0]?.currency ?? "RWF";
   const hasMixedCurrencies =
@@ -83,26 +91,48 @@ export default function WalletPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await withdrawWallet(parsed, phone.trim());
-      setData((prev) =>
-        prev
-          ? {
-              walletBalance: result.walletBalance,
-              transactions: [
-                {
-                  id: crypto.randomUUID(),
-                  userId: user?.uid ?? "",
-                  orderId: null,
-                  type: "debit" as const,
-                  amount: parsed,
-                  currency: "RWF",
-                  createdAt: new Date().toISOString(),
-                },
-                ...prev.transactions,
-              ],
-            }
-          : prev,
-      );
+      if (firebaseUser) {
+        const result = await withdrawWallet(parsed, phone.trim());
+        setData((prev) =>
+          prev
+            ? {
+                walletBalance: result.walletBalance,
+                transactions: [
+                  {
+                    id: crypto.randomUUID(),
+                    userId: user?.uid ?? "",
+                    orderId: null,
+                    type: "debit" as const,
+                    amount: parsed,
+                    currency: "RWF",
+                    createdAt: new Date().toISOString(),
+                  },
+                  ...prev.transactions,
+                ],
+              }
+            : prev,
+        );
+      } else {
+        setData((prev) =>
+          prev
+            ? {
+                walletBalance: Math.max(0, prev.walletBalance - parsed),
+                transactions: [
+                  {
+                    id: crypto.randomUUID(),
+                    userId: user?.uid ?? "local-studio",
+                    orderId: null,
+                    type: "debit" as const,
+                    amount: parsed,
+                    currency: "RWF",
+                    createdAt: new Date().toISOString(),
+                  },
+                  ...prev.transactions,
+                ],
+              }
+            : prev,
+        );
+      }
       setAmount("");
       setPhone("");
       toast({
@@ -117,30 +147,21 @@ export default function WalletPage() {
   };
 
   return (
-    <div className="container-page max-w-3xl py-10 sm:py-14">
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Wallet</h1>
+    <div className="space-y-6">
+      <div className="border-b border-border pb-5">
+        <h1 className="heading text-2xl text-foreground sm:text-3xl">Wallet &amp; Payouts</h1>
+        <p className="mt-1 text-sm text-muted">
+          Released escrow balance and Mobile Money withdrawals.
+        </p>
+      </div>
 
-      {!user ? (
-        <div className="mt-8">
-          <EmptyState
-            icon="inbox"
-            title="Sign in to see your earnings"
-            description="Your wallet shows escrow payouts and withdrawals once you're signed in."
-          >
-            <Link href="/" className="btn btn-primary">
-              Sign in
-            </Link>
-          </EmptyState>
-        </div>
-      ) : data === null && !error ? (
-        <div className="mt-8 grid gap-6 sm:grid-cols-[1.2fr_1fr]">
+      {data === null ? (
+        <div className="grid gap-6 sm:grid-cols-[1.2fr_1fr]">
           <div className="skeleton h-64 w-full rounded-card" />
           <div className="skeleton h-64 w-full rounded-card" />
         </div>
-      ) : error && !data ? (
-        <p className="mt-8 text-sm text-danger">{error}</p>
-      ) : data ? (
-        <div className="mt-6 grid gap-6 sm:grid-cols-[1.2fr_1fr]">
+      ) : (
+        <div className="grid gap-6 sm:grid-cols-[1.2fr_1fr]">
           <div className="card p-6">
             <p className="text-sm text-muted">Available balance</p>
             <p className="mt-2 text-4xl font-semibold tracking-tight text-foreground">
@@ -228,7 +249,7 @@ export default function WalletPage() {
             )}
           </div>
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

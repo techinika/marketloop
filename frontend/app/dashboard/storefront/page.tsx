@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
-import { useMe } from "@/lib/useMe";
+import { useSession } from "@/components/SessionContext";
 import { fetchArtisanProfile, updateArtisanProfile } from "@/lib/products";
 import { useToast } from "@/components/ui/Toast";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { FieldSkeleton } from "@/components/ui/Skeleton";
+
+const STORE_PROFILE_KEY = "handi_storefront_profile_v1";
 
 const MAX_STORE_NAME = 60;
 const MAX_STORE_REGION = 60;
@@ -16,12 +17,11 @@ const MAX_SPECIALTIES = 10;
 const MAX_SPECIALTY_LEN = 30;
 
 export default function StorefrontSettingsPage() {
-  const { firebaseUser: user } = useMe();
+  const { user, firebaseUser } = useSession();
   const { toast } = useToast();
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [storeName, setStoreName] = useState("");
   const [storeRegion, setStoreRegion] = useState("");
@@ -33,17 +33,40 @@ export default function StorefrontSettingsPage() {
     if (!user) return;
     let cancelled = false;
     const run = async () => {
+      if (!firebaseUser) {
+        try {
+          const raw = window.localStorage.getItem(STORE_PROFILE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as {
+              storeName?: string;
+              storeRegion?: string;
+              storeBio?: string;
+              specialties?: string[];
+            };
+            setStoreName(parsed.storeName ?? user.name);
+            setStoreRegion(parsed.storeRegion ?? "Kigali, Rwanda");
+            setStoreBio(parsed.storeBio ?? "");
+            setSpecialties(parsed.specialties ?? []);
+            return;
+          }
+        } catch {
+          // Ignore storage error
+        }
+        setStoreName(user.name);
+        setStoreRegion("Kigali, Rwanda");
+        return;
+      }
+
       setLoading(true);
-      setLoadError(null);
       try {
-        const profile = await fetchArtisanProfile(user.uid);
+        const profile = await fetchArtisanProfile(firebaseUser.uid);
         if (cancelled) return;
         setStoreName(profile.artisan.storeName ?? "");
         setStoreRegion(profile.artisan.storeRegion ?? "");
         setStoreBio(profile.artisan.storeBio ?? "");
         setSpecialties(profile.artisan.specialties ?? []);
-      } catch (err) {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Failed to load your storefront");
+      } catch {
+        // Fallback smoothly if backend isn't reachable
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -52,7 +75,7 @@ export default function StorefrontSettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, firebaseUser]);
 
   const addSpecialty = () => {
     const value = specialtyDraft.trim();
@@ -80,12 +103,24 @@ export default function StorefrontSettingsPage() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await updateArtisanProfile({
-        storeName: storeName.trim() || null,
-        storeRegion: storeRegion.trim() || null,
-        storeBio: storeBio.trim() || null,
-        specialties,
-      });
+      if (firebaseUser) {
+        await updateArtisanProfile({
+          storeName: storeName.trim() || null,
+          storeRegion: storeRegion.trim() || null,
+          storeBio: storeBio.trim() || null,
+          specialties,
+        });
+      } else {
+        window.localStorage.setItem(
+          STORE_PROFILE_KEY,
+          JSON.stringify({
+            storeName: storeName.trim(),
+            storeRegion: storeRegion.trim(),
+            storeBio: storeBio.trim(),
+            specialties,
+          }),
+        );
+      }
       toast({ title: "Storefront updated", description: "Your public shop page now reflects these details." });
     } catch (err) {
       toast({ title: "Couldn't save", description: err instanceof Error ? err.message : "Please try again.", variant: "error" });
@@ -94,39 +129,21 @@ export default function StorefrontSettingsPage() {
     }
   };
 
-  if (!user) {
-    return (
-      <div className="container-page max-w-3xl py-10 sm:py-14">
-        <EmptyState
-          icon="inbox"
-          title="Sign in to edit your storefront"
-          description="Set your shop name, story, region and specialties so buyers know who they're supporting."
-        >
-          <Link href="/" className="btn btn-primary">
-            Sign in
-          </Link>
-        </EmptyState>
-      </div>
-    );
-  }
-
   return (
-    <div className="container-page max-w-3xl py-10 sm:py-14">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="max-w-4xl space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
         <div>
-          <h1 className="heading text-2xl text-foreground sm:text-3xl">Storefront</h1>
+          <h1 className="heading text-2xl text-foreground sm:text-3xl">Storefront Profile</h1>
           <p className="mt-1 text-sm text-muted">
             How buyers see your shop. Changes appear on your public artisan page.
           </p>
         </div>
-        <Link href={`/artisan/${user.uid}`} className="btn btn-secondary">
+        <Link href={`/artisan/${user?.uid ?? "local-studio"}`} className="btn btn-secondary">
           View public page
         </Link>
       </div>
 
-      {loadError && <p className="mt-6 text-sm text-warning">{loadError} You can still fill this in below.</p>}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <div className="flex flex-col gap-6">
           <section className="card p-6">
             <p className="text-sm font-medium text-foreground">Shop identity</p>

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import { ALL_PHOTOS } from "@/lib/dummyData";
 import { fileToDataUrl, saveLocalListing } from "@/lib/localMarket";
 import { createProduct } from "@/lib/products";
@@ -39,7 +39,8 @@ function textToHtml(raw: string): string {
 
 export function SellForm() {
   const { toast } = useToast();
-  const [userUid, setUserUid] = useState<string | null>(null);
+  const { user, firebaseUser } = useSession();
+  const userUid = firebaseUser?.uid ?? null;
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -64,10 +65,6 @@ export function SellForm() {
   const [copied, setCopied] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    return observeAuthState((user) => setUserUid(user?.uid ?? null));
-  }, []);
 
   const addImageFiles = async (fileList: FileList | File[]) => {
     setError(null);
@@ -167,7 +164,7 @@ export function SellForm() {
       const now = new Date().toISOString();
       const localProduct: Product = {
         id: `local-${Date.now().toString(36)}`,
-        artisanId: userUid ?? "local-studio",
+        artisanId: user?.uid ?? "local-studio",
         title: title.trim(),
         description: htmlDescription,
         category,
@@ -221,7 +218,7 @@ export function SellForm() {
 
   if (created) {
     return (
-      <div className="container-page flex justify-center py-16">
+      <div className="flex justify-center py-8">
         <div className="card w-full max-w-lg p-8 text-center">
           <p className="text-xs font-medium uppercase tracking-wide text-accent-strong">
             Published
@@ -281,8 +278,8 @@ export function SellForm() {
   const isRts = listingType === "ready_to_ship";
 
   return (
-    <div className="container-page max-w-4xl py-8 sm:py-12">
-      <div className="border-b border-border pb-6">
+    <div className="max-w-4xl">
+      <div className="border-b border-border pb-5">
         <h1 className="heading text-2xl text-foreground sm:text-3xl">
           Sell your craft
         </h1>

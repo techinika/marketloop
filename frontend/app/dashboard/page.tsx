@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import type { User as FirebaseUser } from "firebase/auth";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
-import { observeAuthState } from "@/lib/firebase";
+import { useSession } from "@/components/SessionContext";
 import {
   deleteLocalListing,
   getLocalOrders,
@@ -49,10 +49,16 @@ function escrowLabel(status: string): { text: string; cls: string } {
   return { text: "In escrow", cls: "text-warning" };
 }
 
-export default function DashboardPage() {
+function DashboardInner() {
   const { toast } = useToast();
-  const [user, setUser] = useState<FirebaseUser | null>(null);
-  const [tab, setTab] = useState<DashboardTab>("overview");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { user, firebaseUser } = useSession();
+
+  const tabParam = searchParams.get("tab");
+  const tab: DashboardTab =
+    tabParam === "products" ? "products" : tabParam === "purchases" ? "purchases" : "overview";
+
   const [period, setPeriod] = useState<ReportPeriod>("30d");
   const [productSearch, setProductSearch] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
@@ -63,22 +69,13 @@ export default function DashboardPage() {
   const [apiPurchases, setApiPurchases] = useState<DashboardOrder[]>([]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const t = params.get("tab");
-    if (t === "products" || t === "purchases") {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- sync tab query param on mount
-      setTab(t);
-    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync local orders
     setLocalOrders(getLocalOrders());
   }, [refreshTick]);
 
   useEffect(() => {
-    return observeAuthState((nextUser) => setUser(nextUser));
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
-    if (!user) return;
+    if (!firebaseUser) return;
     void Promise.all([
       fetchMyListings().catch(() => undefined),
       fetchSalesOrders().catch(() => undefined),
@@ -92,7 +89,12 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [firebaseUser]);
+
+  const switchTab = (nextTab: DashboardTab) => {
+    if (nextTab === "overview") router.push("/dashboard");
+    else router.push(`/dashboard?tab=${nextTab}`);
+  };
 
   const report = useMemo(() => {
     void refreshTick;
@@ -179,79 +181,59 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="container-page py-8 sm:py-12">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
           <h1 className="heading text-2xl text-foreground sm:text-3xl">
-            Seller Dashboard
+            {tab === "products"
+              ? "Products & Stock"
+              : tab === "purchases"
+                ? "My Purchases"
+                : "Earnings & Reports"}
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Earnings, sales reports, and products in one calm workspace.
+            {tab === "products"
+              ? "Update inventory counts, manage availability, or add new crafts."
+              : tab === "purchases"
+                ? "Track your orders and confirm delivery to release artisan payouts."
+                : "Net earnings, escrow payouts, and real-time sales performance."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {tab === "overview" && (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface p-1">
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPeriod(opt.id)}
+                  className={cn(
+                    "min-h-[34px] rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors",
+                    period === opt.id
+                      ? "bg-accent text-white"
+                      : "text-secondary hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           {tab !== "purchases" && (
             <button
               type="button"
               onClick={() => downloadOrdersCsv(`handi-seller-sales-${period}.csv`, report.orders)}
-              className="btn btn-secondary h-10 px-4 text-sm"
+              className="btn btn-secondary min-h-[42px] px-4 text-sm"
             >
-              Download CSV
+              Export CSV
             </button>
           )}
-          <Link href="/sell/new" className="btn btn-primary h-10 px-4 text-sm">
+          <Link href="/sell/new" className="btn btn-primary min-h-[42px] px-4 text-sm">
             + Add craft
           </Link>
         </div>
-      </div>
-
-      {/* Toolbar: Tabs + Period Filter */}
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface-muted p-1">
-          {(
-            [
-              { id: "overview", label: "Earnings & Reports" },
-              { id: "products", label: `Products (${report.products.length})` },
-              { id: "purchases", label: `My Purchases (${localOrders.length + apiPurchases.length})` },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={cn(
-                "rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors",
-                tab === item.id
-                  ? "bg-surface text-foreground shadow-soft"
-                  : "text-secondary hover:text-foreground",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        {tab !== "purchases" && (
-          <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface p-1">
-            {PERIOD_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setPeriod(opt.id)}
-                className={cn(
-                  "rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors",
-                  period === opt.id
-                    ? "bg-accent text-white"
-                    : "text-secondary hover:text-foreground",
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* TAB 1: EARNINGS & SALES REPORTS */}
@@ -428,7 +410,7 @@ export default function DashboardPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setTab("products")}
+                onClick={() => switchTab("products")}
                 className="text-xs font-medium text-accent hover:underline"
               >
                 Manage all products →
@@ -725,5 +707,20 @@ export default function DashboardPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4 py-6">
+          <div className="skeleton h-8 w-48 rounded-lg" />
+          <div className="skeleton h-40 w-full rounded-xl" />
+        </div>
+      }
+    >
+      <DashboardInner />
+    </Suspense>
   );
 }

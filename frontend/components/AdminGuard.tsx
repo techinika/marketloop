@@ -2,21 +2,31 @@
 
 import type { ReactNode } from "react";
 
-import { useMe } from "@/lib/useMe";
+import { useSession } from "@/components/SessionContext";
 
-/**
- * Allows seamless access to the Admin reporting workspace in local/preview
- * mode while still waiting briefly for Firebase auth state to hydrate when
- * configured.
- */
 export function AdminGuard({ children }: { children: ReactNode }) {
-  const { loading } = useMe();
+  const { user, loading, openAuthSheet } = useSession();
 
   if (loading) {
     return (
       <div className="flex flex-col items-center gap-4 py-24">
         <div className="skeleton h-6 w-48 rounded-lg" />
-        <p className="text-sm text-muted">Loading platform reports...</p>
+        <p className="text-sm text-muted">Verifying admin authorization...</p>
+      </div>
+    );
+  }
+
+  if (!user || !user.isAdmin) {
+    return (
+      <div className="flex flex-col items-center gap-4 py-24 text-center">
+        <p className="text-base font-medium text-foreground">Super Admin access required</p>
+        <button
+          type="button"
+          onClick={() => openAuthSheet("admin")}
+          className="btn btn-primary"
+        >
+          Authorize Admin
+        </button>
       </div>
     );
   }

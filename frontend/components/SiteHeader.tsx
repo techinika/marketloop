@@ -1,32 +1,94 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/cn";
 import { useCart } from "@/components/CartContext";
-import { AccountMenu } from "@/components/AccountMenu";
-import { useMe } from "@/lib/useMe";
+import { useSession } from "@/components/SessionContext";
 
-const NAV_LINKS = [
+const STOREFRONT_LINKS = [
   { href: "/explore", label: "Discover" },
   { href: "/artisan", label: "Artisans" },
   { href: "/sell/new", label: "Sell Craft" },
-  { href: "/dashboard", label: "Seller Hub" },
-  { href: "/admin", label: "Admin" },
+  { href: "/dashboard", label: "My Studio" },
 ];
 
-function MainHeader() {
+function isWorkspaceRoute(pathname: string): boolean {
+  return (
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/sell") ||
+    pathname.startsWith("/wallet")
+  );
+}
+
+export function SiteHeader() {
   const pathname = usePathname();
   const { count, openCart } = useCart();
-  const { firebaseUser } = useMe();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, openAuthSheet } = useSession();
+
+  if (isWorkspaceRoute(pathname)) {
+    return null;
+  }
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
-      <div className="container-page flex h-16 items-center justify-between gap-8">
-        {/* Zone 1: Single-line Brand Wordmark */}
+      {/* Mobile Header (compact 56px, bottom nav handles primary navigation) */}
+      <div className="container-page flex h-14 items-center justify-between gap-3 lg:hidden">
+        <Link href="/" className="heading text-xl text-foreground whitespace-nowrap shrink-0">
+          Handi
+        </Link>
+
+        <div className="flex items-center gap-1">
+          <Link
+            href="/explore"
+            aria-label="Search crafts"
+            className="flex size-11 items-center justify-center rounded-lg text-secondary hover:bg-surface-muted hover:text-foreground"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+          </Link>
+
+          <button
+            type="button"
+            onClick={openCart}
+            aria-label={`Shopping bag with ${count} items`}
+            className="relative flex size-11 items-center justify-center rounded-lg text-secondary hover:bg-surface-muted hover:text-foreground"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            {count > 0 && (
+              <span className="tabular-nums-price absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
+                {count > 9 ? "9+" : count}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openAuthSheet("buyer")}
+            aria-label={user ? "Account menu" : "Sign in"}
+            className="flex min-h-[44px] items-center justify-center rounded-lg px-2 text-xs font-medium text-foreground hover:bg-surface-muted"
+          >
+            {user ? (
+              <span className="flex size-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong">
+                {user.name.slice(0, 1).toUpperCase()}
+              </span>
+            ) : (
+              <span className="rounded-lg border border-border bg-surface px-3 py-1.5">Sign in</span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Desktop Header */}
+      <div className="container-page hidden h-16 items-center justify-between gap-8 lg:flex">
         <Link
           href="/"
           className="heading text-xl text-foreground whitespace-nowrap shrink-0"
@@ -34,9 +96,8 @@ function MainHeader() {
           Handi
         </Link>
 
-        {/* Zone 2: Clean single-line navigation links */}
-        <nav className="hidden items-center gap-7 md:flex" aria-label="Main">
-          {NAV_LINKS.map((link) => {
+        <nav className="flex items-center gap-7" aria-label="Main">
+          {STOREFRONT_LINKS.map((link) => {
             const active =
               link.href === "/explore"
                 ? pathname === "/explore" || pathname.startsWith("/c/")
@@ -56,14 +117,28 @@ function MainHeader() {
           })}
         </nav>
 
-        {/* Zone 3: Primary action (Bag) + optional signed-in menu */}
         <div className="flex items-center gap-3 shrink-0">
-          {firebaseUser && <AccountMenu />}
+          <button
+            type="button"
+            onClick={() => openAuthSheet("buyer")}
+            className="btn btn-secondary min-h-[42px] gap-2 px-3.5 text-sm"
+          >
+            {user ? (
+              <>
+                <span className="flex size-6 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong">
+                  {user.name.slice(0, 1).toUpperCase()}
+                </span>
+                <span className="max-w-[120px] truncate">{user.name.split(" ")[0]}</span>
+              </>
+            ) : (
+              <span>Sign in</span>
+            )}
+          </button>
 
           <button
             type="button"
             onClick={openCart}
-            className="btn btn-primary h-10 px-4 text-sm"
+            className="btn btn-primary min-h-[42px] px-4 text-sm"
             aria-label={`Shopping bag with ${count} items`}
           >
             <svg
@@ -84,99 +159,8 @@ function MainHeader() {
               Bag{count > 0 ? ` (${count})` : ""}
             </span>
           </button>
-
-          <button
-            type="button"
-            aria-label="Toggle menu"
-            aria-expanded={mobileOpen}
-            onClick={() => setMobileOpen((prev) => !prev)}
-            className="flex size-10 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-surface-muted hover:text-foreground md:hidden"
-          >
-            {mobileOpen ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-5" aria-hidden="true">
-                <path d="M18 6 6 18" />
-                <path d="m6 6 12 12" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="size-5" aria-hidden="true">
-                <path d="M4 6h16" />
-                <path d="M4 12h16" />
-                <path d="M4 18h16" />
-              </svg>
-            )}
-          </button>
         </div>
       </div>
-
-      {mobileOpen && (
-        <nav className="border-t border-border bg-surface md:hidden" aria-label="Mobile">
-          <div className="container-page flex flex-col gap-1 py-3">
-            {NAV_LINKS.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                onClick={() => setMobileOpen(false)}
-                className="rounded-lg px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-              >
-                {link.label}
-              </Link>
-            ))}
-            <Link
-              href="/sell/my-listings"
-              onClick={() => setMobileOpen(false)}
-              className="rounded-lg px-3 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              My Listings
-            </Link>
-          </div>
-        </nav>
-      )}
     </header>
   );
-}
-
-function AdminHeader() {
-  const pathname = usePathname();
-  const links = [
-    { href: "/admin", label: "Reports" },
-    { href: "/admin/orders", label: "Orders" },
-    { href: "/admin/users", label: "Artisans" },
-    { href: "/admin/verifications", label: "Verifications" },
-    { href: "/dashboard", label: "Seller Hub" },
-  ];
-
-  return (
-    <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
-      <div className="container-page flex h-16 items-center justify-between gap-8">
-        <Link href="/admin" className="heading text-xl text-foreground whitespace-nowrap shrink-0">
-          Handi Admin
-        </Link>
-        <nav className="hidden items-center gap-6 md:flex">
-          {links.map((l) => {
-            const active = l.href === "/admin" ? pathname === "/admin" : pathname.startsWith(l.href);
-            return (
-              <Link
-                key={l.href}
-                href={l.href}
-                className={cn(
-                  "text-sm font-medium whitespace-nowrap shrink-0 transition-colors hover:text-foreground",
-                  active ? "text-foreground underline underline-offset-4" : "text-secondary",
-                )}
-              >
-                {l.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <Link href="/explore" className="btn btn-secondary h-9 px-4 text-sm">
-          Back to site
-        </Link>
-      </div>
-    </header>
-  );
-}
-
-export function SiteHeader() {
-  const pathname = usePathname();
-  return pathname.startsWith("/admin") ? <AdminHeader /> : <MainHeader />;
 }

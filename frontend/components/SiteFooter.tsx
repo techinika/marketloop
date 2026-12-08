@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 const LINK_GROUPS: Array<{ title: string; links: Array<{ label: string; href: string }> }> = [
   {
@@ -10,12 +13,11 @@ const LINK_GROUPS: Array<{ title: string; links: Array<{ label: string; href: st
     ],
   },
   {
-    title: "Sell & Manage",
+    title: "Sell",
     links: [
-      { label: "Seller dashboard", href: "/dashboard" },
+      { label: "Seller Studio", href: "/dashboard" },
       { label: "List a handcraft", href: "/sell/new" },
       { label: "My listings", href: "/sell/my-listings" },
-      { label: "Platform reports", href: "/admin" },
     ],
   },
   {
@@ -29,9 +31,21 @@ const LINK_GROUPS: Array<{ title: string; links: Array<{ label: string; href: st
   },
 ];
 
-export function SiteFooter() {
+function isWorkspaceRoute(pathname: string): boolean {
   return (
-    <footer className="mt-auto border-t border-border bg-surface">
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/sell") ||
+    pathname.startsWith("/wallet")
+  );
+}
+
+export function SiteFooter() {
+  const pathname = usePathname();
+  if (isWorkspaceRoute(pathname)) return null;
+
+  return (
+    <footer className="mt-auto border-t border-border bg-surface pb-20 lg:pb-0">
       <div className="container-page grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-[1.5fr_repeat(3,1fr)]">
         <div>
           <span className="heading text-xl text-foreground">Handi</span>

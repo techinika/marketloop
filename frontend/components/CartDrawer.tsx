@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { useCart } from "@/components/CartContext";
+import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { saveLocalOrder, type LocalOrder } from "@/lib/localMarket";
@@ -12,6 +13,7 @@ import { cn } from "@/lib/cn";
 
 export function CartDrawer() {
   const { items, count, isOpen, closeCart, updateQuantity, removeItem, clearCart } = useCart();
+  const { user } = useSession();
   const { toast } = useToast();
 
   const [step, setStep] = useState<"bag" | "checkout" | "receipt">("bag");
@@ -21,6 +23,15 @@ export function CartDrawer() {
   const [paymentMethod, setPaymentMethod] = useState<"momo" | "card">("momo");
   const [error, setError] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<LocalOrder | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !user) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- prefill buyer details from active session
+    setBuyerName((prev) => prev || user.name);
+    if (user.phone) {
+      setBuyerPhone((prev) => prev || user.phone || "");
+    }
+  }, [isOpen, user]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -99,19 +110,20 @@ export function CartDrawer() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-stretch sm:justify-end">
       <button
         type="button"
         aria-label="Close bag"
         onClick={handleClose}
-        className="fixed inset-0 bg-foreground/30 backdrop-blur-[1px] transition-opacity"
+        className="fixed inset-0 bg-foreground/35 backdrop-blur-[1px] transition-opacity"
       />
 
       <aside
         role="dialog"
         aria-label="Shopping bag"
-        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-surface shadow-lifted"
+        className="relative z-10 flex max-h-[88dvh] w-full flex-col rounded-t-3xl border border-border bg-surface shadow-lifted sm:h-full sm:max-h-none sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0 sm:border-r-0 sm:border-b-0"
       >
+        <div className="mx-auto mt-3 h-1.5 w-10 shrink-0 rounded-full bg-border sm:hidden" aria-hidden="true" />
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <div className="flex items-center gap-2">
@@ -119,7 +131,7 @@ export function CartDrawer() {
               <button
                 type="button"
                 onClick={() => setStep("bag")}
-                className="mr-1 rounded-md p-1 text-secondary hover:bg-surface-muted hover:text-foreground"
+                className="mr-1 flex size-10 items-center justify-center rounded-lg text-secondary hover:bg-surface-muted hover:text-foreground"
                 aria-label="Back to bag"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="size-4" aria-hidden="true">
@@ -139,7 +151,7 @@ export function CartDrawer() {
             type="button"
             onClick={handleClose}
             aria-label="Close"
-            className="flex size-9 items-center justify-center rounded-md text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
+            className="flex size-11 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="size-5" aria-hidden="true">
               <path d="M18 6 6 18" />
@@ -278,18 +290,18 @@ export function CartDrawer() {
                           type="button"
                           onClick={() => updateQuantity(item.product.id, item.quantity - 1)}
                           aria-label="Decrease quantity"
-                          className="flex size-8 items-center justify-center text-secondary hover:text-foreground"
+                          className="flex size-10 items-center justify-center text-secondary hover:text-foreground"
                         >
                           −
                         </button>
-                        <span className="tabular-nums-price w-7 text-center text-xs font-medium text-foreground">
+                        <span className="tabular-nums-price w-8 text-center text-xs font-medium text-foreground">
                           {item.quantity}
                         </span>
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.product.id, item.quantity + 1)}
                           aria-label="Increase quantity"
-                          className="flex size-8 items-center justify-center text-secondary hover:text-foreground"
+                          className="flex size-10 items-center justify-center text-secondary hover:text-foreground"
                         >
                           +
                         </button>

@@ -151,8 +151,8 @@ export function MyListings() {
   };
 
   return (
-    <div className="container-page max-w-4xl py-8 sm:py-12">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-6">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
         <div>
           <h1 className="heading text-2xl text-foreground sm:text-3xl">
             My studio listings

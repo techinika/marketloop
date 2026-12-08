@@ -109,59 +109,40 @@ export default function AdminOverviewPage() {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
           <h1 className="heading text-2xl text-foreground sm:text-3xl">
-            Super Admin · Platform Reports
+            Platform Reports
           </h1>
           <p className="mt-1 text-sm text-muted">
             Whole-platform sales volume, marketplace fees, escrow balance, and artisan performance.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface p-1">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPeriod(opt.id)}
+                className={cn(
+                  "min-h-[34px] rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors",
+                  period === opt.id
+                    ? "bg-accent text-white"
+                    : "text-secondary hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={() => downloadOrdersCsv(`handi-platform-report-${period}.csv`, report.orders)}
-            className="btn btn-primary h-10 px-4 text-sm"
+            className="btn btn-primary min-h-[42px] px-4 text-sm"
           >
-            Download CSV
+            Export CSV
           </button>
-        </div>
-      </div>
-
-      {/* Navigation + Timeframe Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <nav className="flex flex-wrap items-center gap-2" aria-label="Admin sections">
-          <Link href="/admin" className="btn btn-secondary h-9 border-foreground/30 px-3.5 text-xs font-semibold">
-            Platform Reports
-          </Link>
-          <Link href="/admin/orders" className="btn btn-secondary h-9 px-3.5 text-xs">
-            All Orders
-          </Link>
-          <Link href="/admin/users" className="btn btn-secondary h-9 px-3.5 text-xs">
-            Artisans & Users
-          </Link>
-          <Link href="/admin/verifications" className="btn btn-secondary h-9 px-3.5 text-xs">
-            Verifications
-          </Link>
-        </nav>
-
-        <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface p-1">
-          {PERIOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setPeriod(opt.id)}
-              className={cn(
-                "rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors",
-                period === opt.id
-                  ? "bg-accent text-white"
-                  : "text-secondary hover:text-foreground",
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
         </div>
       </div>
 

@@ -4,11 +4,9 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import type { User as FirebaseUser } from "firebase/auth";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { categoryToSlug } from "@/lib/categoryMeta";
-import { observeAuthState } from "@/lib/firebase";
 import {
   fetchMyBid,
   fetchBidSummary,
@@ -19,6 +17,7 @@ import {
 import type { Bid, BidSummary, ProductDetail as ProductDetailData } from "@/types";
 import { cn } from "@/lib/cn";
 import { useCart } from "@/components/CartContext";
+import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
 import { ProductDetailSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -35,13 +34,13 @@ export function ProductDetail({
   const id = params.id;
   const router = useRouter();
   const { addItem, openCart } = useCart();
+  const { user, firebaseUser, openAuthSheet } = useSession();
   const { toast } = useToast();
   const hydrated = useRef(false);
 
   const [data, setData] = useState<ProductDetailData | null>(initial?.productDetail ?? null);
   const [summary, setSummary] = useState<BidSummary | null>(initial?.bidSummary ?? null);
   const [myBid, setMyBid] = useState<Bid | null>(null);
-  const [user, setUser] = useState<FirebaseUser | null>(null);
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [customNote, setCustomNote] = useState("");
@@ -50,12 +49,6 @@ export function ProductDetail({
     initial?.bidSummary?.highestBid ? String(initial.bidSummary.highestBid) : "",
   );
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    return observeAuthState((nextUser) => {
-      setUser(nextUser);
-    });
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +88,7 @@ export function ProductDetail({
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
-      if (!user || !data?.product.isBiddingEnabled) {
+      if (!firebaseUser || !data?.product.isBiddingEnabled) {
         setMyBid(null);
         return;
       }
@@ -110,7 +103,7 @@ export function ProductDetail({
     return () => {
       cancelled = true;
     };
-  }, [user, data]);
+  }, [firebaseUser, data]);
 
   const handleSubmitBid = async () => {
     if (!data) return;
@@ -456,9 +449,13 @@ export function ProductDetail({
                     )}
                   </div>
                 ) : (
-                  <Link href="/explore" className="btn btn-secondary w-full">
-                    Sign in from menu to make an offer
-                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => openAuthSheet("buyer")}
+                    className="btn btn-secondary min-h-[44px] w-full"
+                  >
+                    Sign in to make an offer
+                  </button>
                 )}
               </div>
             ) : (

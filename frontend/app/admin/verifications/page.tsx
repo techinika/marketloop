@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 
 import { adminApproveVerification, adminListPendingVerifications, adminRejectVerification } from "@/lib/admin";
 import { ID_DOCUMENT_LABELS } from "@/lib/verifications";
@@ -81,14 +80,9 @@ export default function AdminVerificationsPage() {
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Verifications</h1>
-          <p className="mt-1 text-sm text-muted">Identity documents awaiting review.</p>
-        </div>
-        <Link href="/admin" className="btn btn-secondary">
-          Back to overview
-        </Link>
+      <div className="border-b border-border pb-5">
+        <h1 className="heading text-2xl text-foreground sm:text-3xl">Verifications</h1>
+        <p className="mt-1 text-sm text-muted">Identity documents awaiting review.</p>
       </div>
 
       {error ? (

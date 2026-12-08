@@ -5,6 +5,9 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { JsonLd } from "@/components/JsonLd";
 import { ToastProvider } from "@/components/ui/Toast";
+import { SessionProvider } from "@/components/SessionContext";
+import { AuthSheet } from "@/components/AuthSheet";
+import { BottomNav } from "@/components/BottomNav";
 import { CartProvider } from "@/components/CartContext";
 import { CartDrawer } from "@/components/CartDrawer";
 import { siteUrl } from "@/lib/env";
@@ -83,12 +86,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="flex min-h-full flex-col">
         <JsonLd data={organizationSchema()} />
         <ToastProvider>
-          <CartProvider>
-            <SiteHeader />
-            <main className="flex flex-1 flex-col">{children}</main>
-            <SiteFooter />
-            <CartDrawer />
-          </CartProvider>
+          <SessionProvider>
+            <CartProvider>
+              <SiteHeader />
+              <main className="flex flex-1 flex-col">{children}</main>
+              <SiteFooter />
+              <BottomNav />
+              <CartDrawer />
+              <AuthSheet />
+            </CartProvider>
+          </SessionProvider>
         </ToastProvider>
       </body>
     </html>

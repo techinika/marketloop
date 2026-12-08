@@ -41,16 +41,11 @@ export default function AdminUsersPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
-        <div>
-          <h1 className="heading text-2xl text-foreground sm:text-3xl">Artisans & Studios</h1>
-          <p className="mt-1 text-sm text-muted">
-            Active handcraft studios, regions, and cumulative marketplace earnings.
-          </p>
-        </div>
-        <Link href="/admin" className="btn btn-primary h-9 px-3.5 text-xs">
-          Back to reports
-        </Link>
+      <div className="border-b border-border pb-5">
+        <h1 className="heading text-2xl text-foreground sm:text-3xl">Artisans &amp; Studios</h1>
+        <p className="mt-1 text-sm text-muted">
+          Active handcraft studios, regions, and cumulative marketplace earnings.
+        </p>
       </div>
 
       <input
