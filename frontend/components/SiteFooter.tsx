@@ -6,15 +6,16 @@ const LINK_GROUPS: Array<{ title: string; links: Array<{ label: string; href: st
     links: [
       { label: "Discover crafts", href: "/explore" },
       { label: "Artisan studios", href: "/artisan" },
-      { label: "My orders", href: "/dashboard" },
+      { label: "My purchases", href: "/dashboard?tab=purchases" },
     ],
   },
   {
-    title: "Sell",
+    title: "Sell & Manage",
     links: [
+      { label: "Seller dashboard", href: "/dashboard" },
       { label: "List a handcraft", href: "/sell/new" },
       { label: "My listings", href: "/sell/my-listings" },
-      { label: "Storefront", href: "/dashboard/storefront" },
+      { label: "Platform reports", href: "/admin" },
     ],
   },
   {

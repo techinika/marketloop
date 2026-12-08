@@ -1,87 +1,107 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
-import { formatPrice } from "@/lib/api";
+import { formatPrice } from "@/lib/publicApi";
 import { adminListOrders } from "@/lib/admin";
+import { updateLocalOrderStatus } from "@/lib/localMarket";
+import { buildPlatformReport, downloadOrdersCsv } from "@/lib/reports";
 import type { AdminOrderRow, EscrowStatus } from "@/types";
 import { cn } from "@/lib/cn";
-import { TableSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { useToast } from "@/components/ui/Toast";
 
 const STATUS_OPTIONS: Array<{ value: EscrowStatus | ""; label: string }> = [
   { value: "", label: "All statuses" },
-  { value: "pending_payment", label: "Pending payment" },
   { value: "held", label: "Held in escrow" },
   { value: "released", label: "Released" },
-  { value: "refund_requested", label: "Refund requested" },
-  { value: "refunded", label: "Refunded" },
-  { value: "failed", label: "Failed" },
+  { value: "refund_requested", label: "Needs review" },
+  { value: "pending_payment", label: "Pending payment" },
 ];
-
-const STATUS_BADGE: Record<EscrowStatus, string> = {
-  pending_payment: "badge-warning",
-  held: "badge-info",
-  released: "badge-success",
-  refunded: "badge-neutral",
-  refund_requested: "badge-warning",
-  failed: "badge-danger",
-};
 
 function formatDate(iso: string): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-US", {
+  return new Date(iso).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
   });
 }
 
+function statusClass(status: string): string {
+  if (status === "released") return "text-success";
+  if (status === "refund_requested") return "text-danger";
+  if (status === "pending_payment") return "text-muted";
+  return "text-warning";
+}
+
 export default function AdminOrdersPage() {
-  const [rows, setRows] = useState<AdminOrderRow[]>([]);
+  const { toast } = useToast();
+  const [apiRows, setApiRows] = useState<AdminOrderRow[] | undefined>(undefined);
   const [status, setStatus] = useState<EscrowStatus | "">("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    const run = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const data = await adminListOrders(status || undefined);
-        if (!cancelled) setRows(data.orders);
-      } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load orders");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void run();
+    void adminListOrders(status || undefined)
+      .then((data) => {
+        if (!cancelled) setApiRows(data.orders);
+      })
+      .catch(() => {
+        if (!cancelled) setApiRows(undefined);
+      });
     return () => {
       cancelled = true;
     };
   }, [status]);
 
+  const report = useMemo(() => {
+    void refreshTick;
+    return buildPlatformReport({
+      period: "all",
+      apiOrders: apiRows,
+    });
+  }, [apiRows, refreshTick]);
+
+  const rows = useMemo(() => {
+    if (!status) return report.orders;
+    return report.orders.filter((o) => o.escrowStatus === status);
+  }, [report.orders, status]);
+
+  const handleRelease = (orderId: string) => {
+    const updated = updateLocalOrderStatus(orderId, "delivered");
+    if (!updated) return;
+    setRefreshTick((n) => n + 1);
+    toast({ title: "Escrow released", description: `Order ${orderId} marked delivered.` });
+  };
+
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Orders</h1>
-          <p className="mt-1 text-sm text-muted">Every escrow order. Needs-attention orders are pinned first.</p>
+          <h1 className="heading text-2xl text-foreground sm:text-3xl">Platform Orders</h1>
+          <p className="mt-1 text-sm text-muted">
+            Every order across the marketplace, escrow status, and payouts.
+          </p>
         </div>
-        <Link href="/admin" className="btn btn-secondary">
-          Back to overview
-        </Link>
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => downloadOrdersCsv("handi-all-orders.csv", rows)}
+            className="btn btn-secondary h-9 px-3.5 text-xs"
+          >
+            Download CSV
+          </button>
+          <Link href="/admin" className="btn btn-primary h-9 px-3.5 text-xs">
+            Back to reports
+          </Link>
+        </div>
       </div>
 
-      <div className="mt-6 max-w-xs">
+      <div className="max-w-xs">
         <label className="field-label" htmlFor="status-filter">
-          Filter
+          Escrow status
         </label>
         <select
           id="status-filter"
@@ -97,67 +117,69 @@ export default function AdminOrdersPage() {
         </select>
       </div>
 
-      {error ? (
-        <p className="mt-8 text-sm text-danger">{error}</p>
-      ) : loading ? (
-        <div className="mt-6">
-          <TableSkeleton rows={6} columns={7} />
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="mt-6">
-          <EmptyState
-            icon="search"
-            title="No orders match this filter"
-            description="Try a different status or check back later."
-          />
-        </div>
+      {rows.length === 0 ? (
+        <EmptyState
+          icon="search"
+          title="No orders match this filter"
+          description="Try a different status or check back later."
+        />
       ) : (
-        <div className="card mt-6 overflow-x-auto">
-          <table className="w-full min-w-[900px] text-left text-sm">
-            <thead className="border-b border-border text-xs uppercase tracking-wide text-muted">
+        <div className="card overflow-x-auto">
+          <table className="w-full min-w-[860px] text-left text-sm">
+            <thead className="border-b border-border bg-background text-xs font-medium text-muted">
               <tr>
-                <th className="px-4 py-3 font-medium">Created</th>
-                <th className="px-4 py-3 font-medium">Product</th>
-                <th className="px-4 py-3 font-medium">Customer</th>
-                <th className="px-4 py-3 font-medium">Artisan</th>
-                <th className="px-4 py-3 font-medium">Amount</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium">Deadline</th>
+                <th className="px-6 py-3">Order</th>
+                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Craft</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Artisan</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-6 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {rows.map((row) => (
-                <tr key={row.id} className="transition-colors hover:bg-surface-muted">
-                  <td className="px-4 py-3 text-xs text-muted">{formatDate(row.createdAt)}</td>
+                <tr key={`${row.id}-${row.productId}`} className="transition-colors hover:bg-surface-muted/60">
+                  <td className="tabular-nums-price px-6 py-3 font-mono text-xs text-secondary">
+                    {row.id}
+                  </td>
+                  <td className="tabular-nums-price px-4 py-3 text-xs text-muted">
+                    {formatDate(row.createdAt)}
+                  </td>
                   <td className="px-4 py-3">
                     <Link
-                      href={`/admin/orders/${row.id}`}
-                      className="font-medium text-accent-strong hover:underline"
+                      href={row.source === "api" ? `/admin/orders/${row.id}` : `/product/${row.productId}`}
+                      className="font-medium text-foreground hover:underline"
                     >
-                      {row.product.title}
+                      {row.productTitle}
                     </Link>
-                    {row.hasDispute && <span className="badge badge-danger ml-2">Dispute</span>}
-                    {row.needsAttention && !row.hasDispute && (
-                      <span className="badge badge-warning ml-2">Attention</span>
+                  </td>
+                  <td className="px-4 py-3 text-secondary">{row.buyerName}</td>
+                  <td className="px-4 py-3 text-secondary">{row.artisanName}</td>
+                  <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
+                    {formatPrice(row.amount, row.currency)}
+                  </td>
+                  <td className={cn("px-4 py-3 text-xs font-medium", statusClass(row.escrowStatus))}>
+                    {row.escrowStatus.replace("_", " ")}
+                  </td>
+                  <td className="px-6 py-3 text-right">
+                    {row.source === "local" && row.escrowStatus === "held" ? (
+                      <button
+                        type="button"
+                        onClick={() => handleRelease(row.id)}
+                        className="text-xs font-medium text-accent hover:underline"
+                      >
+                        Release escrow
+                      </button>
+                    ) : row.source === "api" ? (
+                      <Link href={`/admin/orders/${row.id}`} className="text-xs font-medium text-accent hover:underline">
+                        Inspect
+                      </Link>
+                    ) : (
+                      <span className="text-xs text-muted">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3">
-                    <p className="text-foreground">{row.buyer.name}</p>
-                    <p className="text-xs text-muted">{row.buyer.email}</p>
-                  </td>
-                  <td className="px-4 py-3">
-                    <p className="text-foreground">{row.artisan.name}</p>
-                    <p className="text-xs text-muted">{row.artisan.email}</p>
-                  </td>
-                  <td className="px-4 py-3 font-medium text-foreground">
-                    {formatPrice(row.totalPaid, row.currency)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={cn("badge", STATUS_BADGE[row.escrowStatus])}>
-                      {row.escrowStatus.replace("_", " ")}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-muted">{formatDate(row.deliveryDeadline)}</td>
                 </tr>
               ))}
             </tbody>

@@ -38,8 +38,8 @@ export default function AdminVerificationsPage() {
       try {
         const data = await adminListPendingVerifications();
         if (!cancelled) setRows(data.verifications);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load verifications");
+      } catch {
+        if (!cancelled) setRows([]);
       } finally {
         if (!cancelled) setLoading(false);
       }

@@ -13,7 +13,8 @@ const NAV_LINKS = [
   { href: "/explore", label: "Discover" },
   { href: "/artisan", label: "Artisans" },
   { href: "/sell/new", label: "Sell Craft" },
-  { href: "/dashboard", label: "My Orders" },
+  { href: "/dashboard", label: "Seller Hub" },
+  { href: "/admin", label: "Admin" },
 ];
 
 function MainHeader() {
@@ -137,10 +138,11 @@ function MainHeader() {
 function AdminHeader() {
   const pathname = usePathname();
   const links = [
-    { href: "/admin", label: "Overview" },
+    { href: "/admin", label: "Reports" },
     { href: "/admin/orders", label: "Orders" },
+    { href: "/admin/users", label: "Artisans" },
     { href: "/admin/verifications", label: "Verifications" },
-    { href: "/admin/users", label: "Users" },
+    { href: "/dashboard", label: "Seller Hub" },
   ];
 
   return (
