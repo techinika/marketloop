@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { stripHtml } from "@/lib/html";
 import {
   getLocalOrders,
   updateLocalOrderStatus,
@@ -16,6 +17,7 @@ import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import { useSession } from "@/components/SessionContext";
 import type { DashboardOrder } from "@/types";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { RichText } from "@/components/ui/RichText";
 import { useToast } from "@/components/ui/Toast";
 
 function formatDate(iso: string): string {
@@ -167,7 +169,7 @@ export default function BuyerOrdersPage() {
                       </Link>
                       <p className="text-xs text-muted">
                         Qty {item.quantity}
-                        {item.note ? ` · Note: ${item.note}` : ""}
+                        {item.note && stripHtml(item.note) ? ` · Note: ${stripHtml(item.note)}` : ""}
                       </p>
                     </div>
                     <span className="tabular-nums-price text-sm text-secondary">
@@ -176,6 +178,16 @@ export default function BuyerOrdersPage() {
                   </li>
                 ))}
               </ul>
+
+              {order.deliveryInstructions && stripHtml(order.deliveryInstructions) && (
+                <div className="mt-3.5 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs">
+                  <p className="font-medium text-secondary">Delivery instructions</p>
+                  <RichText
+                    html={order.deliveryInstructions}
+                    className="mt-1 text-xs leading-5 text-foreground"
+                  />
+                </div>
+              )}
 
               <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-border pt-3.5">
                 <button
@@ -209,7 +221,8 @@ export default function BuyerOrdersPage() {
                     {order.product?.title ?? "Handcraft order"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted">
-                    {formatDate(order.createdAt)} · {order.escrowStatus.replace("_", " ")}
+                    {formatDate(order.createdAt)} · {order.escrowStatus.replaceAll("_", " ")}
+                    {order.deliveryAddress ? ` · ${order.deliveryAddress}` : ""}
                   </p>
                 </div>
                 <p className="tabular-nums-price shrink-0 text-sm font-semibold text-foreground">

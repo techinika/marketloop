@@ -12,6 +12,8 @@ import { fetchProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
 import type { Currency, Order, PaymentPlan, ProductDetail } from "@/types";
 import { cn } from "@/lib/cn";
+import { sanitizeDescription, stripHtml } from "@/lib/html";
+import { RichTextEditor } from "@/components/ui/RichTextEditor";
 
 const PHONE_RE = /^\+?\d{9,15}$/;
 
@@ -21,6 +23,10 @@ function answerValue(optionId: string, responses: Record<string, string>): strin
 
 function buildInstantOrderId(): string {
   return `ORD-${Date.now().toString(36).slice(-5).toUpperCase()}`;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 type Phase = "start" | "awaiting" | "success" | "failed";
@@ -77,7 +83,7 @@ function CheckoutBody({
   productIdPromise: Promise<{ productId: string }>;
   searchParamsPromise: Promise<{ amount?: string; currency?: string }>;
 }) {
-  const { user, firebaseUser, openAuthSheet } = useSession();
+  const { user, firebaseUser, openAuthSheet, saveDeliveryAddress } = useSession();
   const [productId, setProductId] = useState<string | null>(null);
   const [queryAmount, setQueryAmount] = useState<number | null>(null);
   const [queryCurrency, setQueryCurrency] = useState<Currency | null>(null);
@@ -87,7 +93,10 @@ function CheckoutBody({
   const [localOrderId, setLocalOrderId] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [saveAddressToAccount, setSaveAddressToAccount] = useState(false);
+  const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [phase, setPhase] = useState<Phase>("start");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Made-to-order options.
@@ -102,6 +111,9 @@ function CheckoutBody({
     if (user?.phone) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- prefill phone from session
       setPhone((prev) => prev || user.phone || "");
+    }
+    if (user?.savedDeliveryAddress) {
+      setDeliveryAddress((prev) => prev || user.savedDeliveryAddress || "");
     }
   }, [user]);
 
@@ -176,7 +188,12 @@ function CheckoutBody({
   const isRTS = detail?.product.productType === "ready_to_ship";
 
   const startPayment = async () => {
-    if (!user || !productId || !product) return;
+    if (!user || !productId || !product || submitting) return;
+
+    const cleanAddress = deliveryAddress.trim() || undefined;
+    const cleanDeliveryInstructions = stripHtml(deliveryInstructions)
+      ? sanitizeDescription(deliveryInstructions)
+      : undefined;
 
     const useInstantFallback =
       !firebaseUser || productId.startsWith("local-");
@@ -187,6 +204,9 @@ function CheckoutBody({
         return;
       }
       setError(null);
+      if (saveAddressToAccount && cleanAddress) {
+        await saveDeliveryAddress(cleanAddress).catch(() => {});
+      }
       const id = buildInstantOrderId();
       const orderCurrency: Currency = currency === "USD" ? "USD" : "RWF";
       const localProfile = getLocalStorefrontProfile();
@@ -217,7 +237,7 @@ function CheckoutBody({
             priceAmount: previewAgreed,
             currency: orderCurrency,
             quantity: 1,
-            note: requestNote.trim() || undefined,
+            note: stripHtml(requestNote) || undefined,
             artisanId: detail?.artisan.uid ?? product.artisanId,
             artisanName,
             storeName,
@@ -231,7 +251,8 @@ function CheckoutBody({
         currency: orderCurrency,
         buyerName: user.name,
         buyerPhone: phone.trim() || user.phone || "Mobile Money",
-        deliveryAddress: deliveryAddress.trim() || "Kigali, Rwanda",
+        deliveryAddress: cleanAddress || "Kigali, Rwanda",
+        deliveryInstructions: cleanDeliveryInstructions,
         paymentMethod: isRWF ? "momo" : "card",
         status: product.productType === "made_to_order" ? "in_production" : "confirmed",
         createdAt: new Date().toISOString(),
@@ -241,18 +262,30 @@ function CheckoutBody({
       return;
     }
 
+    if (isRWF && !PHONE_RE.test(phone.trim())) {
+      setError("Enter a valid MTN MoMo / Airtel number, e.g. 0788123456");
+      return;
+    }
+
     if (isRTS) {
-      // Ready-to-ship: full pay only, no phone, no customization questions.
+      // Ready-to-ship: full pay only, no customization questions.
       setPaymentPlan("full");
       setResponses({});
       setError(null);
+      setSubmitting(true);
       try {
+        if (saveAddressToAccount && cleanAddress) {
+          await saveDeliveryAddress(cleanAddress).catch(() => {});
+        }
         const result = await createOrder(productId, {
+          ...(isRWF ? { phoneNumber: phone.trim() } : {}),
           quantity: 1,
           paymentPlan: "full",
           customizationResponses: [],
           referenceImageUrl: undefined,
           customRequestNote: undefined,
+          deliveryAddress: cleanAddress,
+          deliveryInstructions: cleanDeliveryInstructions,
         });
         setOrder(result.order);
         if (result.redirectUrl) {
@@ -262,13 +295,12 @@ function CheckoutBody({
         setPhase("awaiting");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to start payment");
+      } finally {
+        setSubmitting(false);
       }
       return;
     }
-    if (isRWF && !PHONE_RE.test(phone.trim())) {
-      setError("Enter a valid MTN MoMo / Airtel number, e.g. 0788123456");
-      return;
-    }
+
     // Client-side required-answer check mirrors the worker's validation.
     const options = product.customizationOptions ?? [];
     const missing = options.find(
@@ -279,6 +311,7 @@ function CheckoutBody({
       return;
     }
     setError(null);
+    setSubmitting(true);
     try {
       const preparedImageKeys: Record<string, string> = {};
       const uploadTasks: Array<{ keyResult: (key: string) => void; file: File }> = [];
@@ -319,12 +352,18 @@ function CheckoutBody({
           value: preparedImageKeys[opt.id] ?? answerValue(opt.id, responses).trim(),
         }));
 
+      const cleanNote = stripHtml(requestNote) ? sanitizeDescription(requestNote) : undefined;
+      if (saveAddressToAccount && cleanAddress) {
+        await saveDeliveryAddress(cleanAddress).catch(() => {});
+      }
       const result = await createOrder(productId, {
         ...(isRWF ? { phoneNumber: phone.trim() } : {}),
         paymentPlan,
         customizationResponses,
         referenceImageUrl: preparedRefKeyRef.current ?? undefined,
-        customRequestNote: requestNote.trim() || undefined,
+        customRequestNote: cleanNote,
+        deliveryAddress: cleanAddress,
+        deliveryInstructions: cleanDeliveryInstructions,
       });
       setOrder(result.order);
       if (result.redirectUrl) {
@@ -334,6 +373,8 @@ function CheckoutBody({
       setPhase("awaiting");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start payment");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -360,7 +401,7 @@ function CheckoutBody({
     (product?.reservedCurrency ?? product?.priceCurrency ?? queryCurrency) ??
     "RWF";
   const totalPaid = order?.totalPaid ?? previewAgreed + deliveryFee;
-  const payableNow = paymentPlan === "deposit" ? totalPaid / 2 : totalPaid;
+  const payableNow = paymentPlan === "deposit" ? round2(totalPaid / 2) : totalPaid;
 
   return (
     <div className="container-page flex justify-center py-10 pb-24 sm:py-16 lg:pb-16">
@@ -380,11 +421,23 @@ function CheckoutBody({
             </button>
           </div>
         ) : !product ? (
-          <div className="flex flex-col gap-4 py-6">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="skeleton h-4 w-full" />
-            ))}
-          </div>
+          error ? (
+            <div className="py-6 text-center">
+              <h1 className="text-xl font-semibold tracking-tight text-foreground">
+                Unable to load checkout
+              </h1>
+              <p className="mt-2 text-sm text-danger">{error}</p>
+              <Link href="/explore" className="btn btn-secondary mt-5 inline-flex">
+                Browse crafts
+              </Link>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4 py-6">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="skeleton h-4 w-full" />
+              ))}
+            </div>
+          )
         ) : phase === "success" || phase === "failed" ? (
           <div className="text-center">
             <span
@@ -457,7 +510,7 @@ function CheckoutBody({
                 <p className="mt-0.5 text-xs text-muted">
                   {isRTS ? "Ready to ship to you" : `Reserved for ${user.name}`}
                 </p>
-                {product.productionTimeDays > 0 && (
+                {!isRTS && product.productionTimeDays > 0 && (
                   <p className="mt-0.5 text-xs text-muted">Made to order · ~{product.productionTimeDays} days</p>
                 )}
               </div>
@@ -496,46 +549,49 @@ function CheckoutBody({
 
             {phase === "start" && product && (
               <div className="mt-6 flex flex-col gap-4">
-                <div className="flex flex-col gap-2">
-                  <span className="field-label">Payment plan</span>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentPlan("full")}
-                      className={cn(
-                        "rounded-xl border p-3 text-left transition-colors",
-                        paymentPlan === "full"
-                          ? "border-accent bg-accent-soft"
-                          : "border-border bg-background hover:border-accent",
-                      )}
-                    >
-                      <span className="block text-sm font-medium text-foreground">Pay in full</span>
-                      <span className="mt-0.5 block text-xs text-muted">
-                        {formatPrice(totalPaid, currency)} today, delivered when ready
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentPlan("deposit")}
-                      className={cn(
-                        "rounded-xl border p-3 text-left transition-colors",
-                        paymentPlan === "deposit"
-                          ? "border-accent bg-accent-soft"
-                          : "border-border bg-background hover:border-accent",
-                      )}
-                    >
-                      <span className="block text-sm font-medium text-foreground">Deposit — 50 / 50</span>
-                      <span className="mt-0.5 block text-xs text-muted">
-                        {formatPrice(totalPaid / 2, currency)} now, {formatPrice(totalPaid / 2, currency)} when the piece is ready
-                      </span>
-                    </button>
+                {!isRTS && (
+                  <div className="flex flex-col gap-2">
+                    <span className="field-label">Payment plan</span>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentPlan("full")}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition-colors",
+                          paymentPlan === "full"
+                            ? "border-accent bg-accent-soft"
+                            : "border-border bg-background hover:border-accent",
+                        )}
+                      >
+                        <span className="block text-sm font-medium text-foreground">Pay in full</span>
+                        <span className="mt-0.5 block text-xs text-muted">
+                          {formatPrice(totalPaid, currency)} today, delivered when ready
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentPlan("deposit")}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition-colors",
+                          paymentPlan === "deposit"
+                            ? "border-accent bg-accent-soft"
+                            : "border-border bg-background hover:border-accent",
+                        )}
+                      >
+                        <span className="block text-sm font-medium text-foreground">Deposit — 50 / 50</span>
+                        <span className="mt-0.5 block text-xs text-muted">
+                          {formatPrice(round2(totalPaid / 2), currency)} now,{" "}
+                          {formatPrice(round2(totalPaid - round2(totalPaid / 2)), currency)} when the piece is ready
+                        </span>
+                      </button>
+                    </div>
+                    <p className="text-xs text-muted">
+                      Deposit orders are made first — you settle the remaining balance once the artisan finishes.
+                    </p>
                   </div>
-                  <p className="text-xs text-muted">
-                    Deposit orders are made first — you settle the remaining balance once the artisan finishes.
-                  </p>
-                </div>
+                )}
 
-                {product.isCustomizable && product.customizationOptions.length > 0 && (
+                {!isRTS && product.isCustomizable && product.customizationOptions.length > 0 && (
                   <div className="rounded-xl border border-border bg-background p-4">
                     <p className="text-sm font-medium text-foreground">Customize this piece</p>
                     <p className="mt-0.5 text-xs text-muted">
@@ -599,9 +655,9 @@ function CheckoutBody({
                   </div>
                 )}
 
-                {product.allowsReferenceUpload && (
+                {!isRTS && product.allowsReferenceUpload && (
                   <div className="rounded-xl border border-border bg-background p-4">
-                    <p className="text-sm font-medium text-foreground">Reference & notes</p>
+                    <p className="text-sm font-medium text-foreground">Reference &amp; craft notes</p>
                     <p className="mt-0.5 text-xs text-muted">
                       Upload a sketch or write what you&apos;re picturing — sizes, colors, materials.
                     </p>
@@ -614,7 +670,10 @@ function CheckoutBody({
                           id="ref-image"
                           type="file"
                           accept="image/*"
-                          onChange={(e) => setRefImageFile(e.target.files?.[0] ?? null)}
+                          onChange={(e) => {
+                            preparedRefKeyRef.current = null;
+                            setRefImageFile(e.target.files?.[0] ?? null);
+                          }}
                           className="field w-full"
                         />
                         {refImageFile && (
@@ -625,19 +684,70 @@ function CheckoutBody({
                         <label className="field-label" htmlFor="request-note">
                           What do you have in mind? (optional)
                         </label>
-                        <textarea
+                        <RichTextEditor
                           id="request-note"
+                          ariaLabel="Custom commission notes"
+                          compact
                           value={requestNote}
-                          onChange={(e) => setRequestNote(e.target.value)}
-                          rows={3}
-                          maxLength={2000}
+                          onChange={setRequestNote}
                           placeholder="Colors, materials, size, inspiration..."
-                          className="field w-full"
                         />
                       </div>
                     </div>
                   </div>
                 )}
+
+                <div className="rounded-xl border border-border bg-background p-4">
+                  <p className="text-sm font-medium text-foreground">Delivery details</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Share where to deliver and any custom drop-off requirements.
+                  </p>
+                  <div className="mt-3 flex flex-col gap-4">
+                    <div>
+                      <label htmlFor="checkout-address" className="field-label">
+                        Delivery address (optional)
+                      </label>
+                      <input
+                        id="checkout-address"
+                        type="text"
+                        maxLength={300}
+                        value={deliveryAddress}
+                        onChange={(event) => setDeliveryAddress(event.target.value)}
+                        placeholder="e.g. Kimihurura, Kigali — street, house or landmark"
+                        className="field w-full"
+                      />
+                      <label
+                        htmlFor="save-checkout-address"
+                        className="mt-2.5 flex min-h-[40px] cursor-pointer items-start gap-2.5 select-none"
+                      >
+                        <input
+                          id="save-checkout-address"
+                          type="checkbox"
+                          checked={saveAddressToAccount}
+                          onChange={(event) => setSaveAddressToAccount(event.target.checked)}
+                          className="mt-0.5 size-4 shrink-0 rounded border-border accent-accent"
+                        />
+                        <span className="text-xs leading-5 text-secondary">
+                          <span className="font-medium text-foreground">Save to my account</span>
+                          {" — "}reuse this delivery location on future orders.
+                        </span>
+                      </label>
+                    </div>
+                    <div>
+                      <label htmlFor="delivery-instructions" className="field-label">
+                        Delivery instructions (optional)
+                      </label>
+                      <RichTextEditor
+                        id="delivery-instructions"
+                        ariaLabel="Custom delivery instructions"
+                        compact
+                        value={deliveryInstructions}
+                        onChange={setDeliveryInstructions}
+                        placeholder="Gate code, nearby landmark, preferred delivery hours, or fragile/gift notes..."
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -676,30 +786,18 @@ function CheckoutBody({
                       We&apos;ll send a payment request to this number. Approve it on your phone.
                     </p>
                   </div>
-                  {(!firebaseUser || productId?.startsWith("local-")) && (
-                    <div>
-                      <label htmlFor="checkout-address" className="field-label">
-                        Delivery address (optional)
-                      </label>
-                      <input
-                        id="checkout-address"
-                        type="text"
-                        value={deliveryAddress}
-                        onChange={(event) => setDeliveryAddress(event.target.value)}
-                        placeholder="e.g. Kimihurura, Kigali"
-                        className="field w-full"
-                      />
-                    </div>
-                  )}
                 </div>
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={startPayment}
                   className="btn btn-primary mt-4 min-h-[46px] w-full"
                 >
-                  Pay {formatPrice(payableNow, currency)}
+                  {submitting
+                    ? "Starting payment..."
+                    : `Pay ${formatPrice(payableNow, currency)}`}
                 </button>
-                {paymentPlan === "deposit" && (
+                {!isRTS && paymentPlan === "deposit" && (
                   <p className="mt-2 text-center text-xs text-muted">
                     Deposit of {formatPrice(payableNow, currency)} — the remaining{" "}
                     {formatPrice(totalPaid - payableNow, currency)} is due when the piece is ready.
@@ -719,12 +817,15 @@ function CheckoutBody({
                 </div>
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={startPayment}
                   className="btn btn-primary mt-4 w-full"
                 >
-                  Pay {formatPrice(payableNow, currency)}
+                  {submitting
+                    ? "Starting payment..."
+                    : `Pay ${formatPrice(payableNow, currency)}`}
                 </button>
-                {paymentPlan === "deposit" && (
+                {!isRTS && paymentPlan === "deposit" && (
                   <p className="mt-2 text-center text-xs text-muted">
                     Deposit of {formatPrice(payableNow, currency)} — the remaining{" "}
                     {formatPrice(totalPaid - payableNow, currency)} is due when the piece is ready.

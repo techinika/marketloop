@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { ProductCard } from "@/components/ExploreFeed";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { RichText } from "@/components/ui/RichText";
 import {
   getLocalListings,
   getLocalStorefrontProfile,
@@ -46,9 +47,10 @@ export function LocalStorefrontBanner({ uid }: { uid: string }) {
         )}
       </div>
       {profile.storeBio && (
-        <p className="max-w-2xl text-base leading-7 text-secondary">
-          {profile.storeBio}
-        </p>
+        <RichText
+          html={profile.storeBio}
+          className="max-w-2xl text-base leading-7 text-secondary"
+        />
       )}
       {profile.specialties && profile.specialties.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">

@@ -22,8 +22,47 @@ const app = new Hono<AppEnv>();
 
 app.use("*", cors());
 
+app.use("*", async (c, next) => {
+  const startedAt = Date.now();
+  const requestId = c.req.header("x-request-id")?.trim() || crypto.randomUUID();
+  const cfRay = c.req.header("cf-ray") ?? null;
+  const path = new URL(c.req.url).pathname;
+
+  await next();
+
+  c.header("X-Request-Id", requestId);
+  const durationMs = Date.now() - startedAt;
+  const status = c.res.status;
+  console.log(
+    JSON.stringify({
+      level: status >= 500 ? "error" : status >= 400 ? "warn" : "info",
+      event: "http.request",
+      requestId,
+      cfRay,
+      method: c.req.method,
+      path,
+      status,
+      durationMs,
+    }),
+  );
+});
+
 app.onError((err, c) => {
-  console.error("Unhandled worker error:", err);
+  const requestId = c.req.header("x-request-id")?.trim() || null;
+  const cfRay = c.req.header("cf-ray") ?? null;
+  const path = new URL(c.req.url).pathname;
+  console.error(
+    JSON.stringify({
+      level: "error",
+      event: "http.unhandled_error",
+      requestId,
+      cfRay,
+      method: c.req.method,
+      path,
+      error: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    }),
+  );
   return c.json({ error: "Internal server error" }, 500);
 });
 
@@ -64,5 +103,34 @@ export default app;
  * separately so the Hono app stays the default export (tests call app.request).
  */
 export const scheduled = (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
-  ctx.waitUntil(processExpiredOrders(env));
+  const run = async () => {
+    const startedAt = Date.now();
+    try {
+      const result = await processExpiredOrders(env);
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "cron.expired_orders",
+          cron: controller.cron,
+          scheduledTime: controller.scheduledTime,
+          durationMs: Date.now() - startedAt,
+          result,
+        }),
+      );
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: "error",
+          event: "cron.expired_orders_failed",
+          cron: controller.cron,
+          scheduledTime: controller.scheduledTime,
+          durationMs: Date.now() - startedAt,
+          error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined,
+        }),
+      );
+      throw err;
+    }
+  };
+  ctx.waitUntil(run());
 };

@@ -14,10 +14,13 @@ import { fetchArtisanProfile, updateArtisanProfile } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
 import { useToast } from "@/components/ui/Toast";
 import { FieldSkeleton } from "@/components/ui/Skeleton";
+import { RichTextEditor } from "@/components/ui/RichTextEditor";
+import { sanitizeDescription, stripHtml } from "@/lib/html";
 
 const MAX_STORE_NAME = 60;
 const MAX_STORE_REGION = 60;
 const MAX_BIO = 500;
+const MAX_BIO_HTML = 5000;
 const MAX_SPECIALTIES = 10;
 const MAX_SPECIALTY_LEN = 30;
 
@@ -148,13 +151,24 @@ export default function StorefrontSettingsPage() {
   };
 
   const handleSave = async () => {
+    const plainBio = stripHtml(storeBio);
+    if (plainBio.length > MAX_BIO) {
+      toast({
+        title: "Your story is a little long",
+        description: `Keep your bio within ${MAX_BIO} characters (currently ${plainBio.length}).`,
+        variant: "error",
+      });
+      return;
+    }
+    const cleanBioHtml = plainBio ? sanitizeDescription(storeBio).slice(0, MAX_BIO_HTML) : "";
+
     setSaving(true);
     try {
       saveLocalStorefrontProfile({
         storeName: storeName.trim(),
         artisanName: artisanName.trim() || user?.name,
         storeRegion: storeRegion.trim(),
-        storeBio: storeBio.trim(),
+        storeBio: cleanBioHtml,
         logoUrl,
         specialties,
       });
@@ -166,7 +180,7 @@ export default function StorefrontSettingsPage() {
         await updateArtisanProfile({
           storeName: storeName.trim() || null,
           storeRegion: storeRegion.trim() || null,
-          storeBio: storeBio.trim() || null,
+          storeBio: cleanBioHtml || null,
           specialties,
           ...(canSendPhoto ? { photoUrl: logoUrl } : {}),
         });
@@ -293,16 +307,17 @@ export default function StorefrontSettingsPage() {
             <p className="mt-1 text-xs text-muted">
               Tell buyers about your craft, your workshop and what makes it special.
             </p>
-            <textarea
-              value={storeBio}
-              maxLength={MAX_BIO}
-              rows={6}
-              onChange={(e) => setStoreBio(e.target.value)}
-              placeholder="I've been weaving agaseke baskets for 12 years in Nyarugenge..."
-              className="field mt-4 w-full resize-y"
-            />
+            <div className="mt-4">
+              <RichTextEditor
+                id="storefront-bio"
+                ariaLabel="Your studio story"
+                value={storeBio}
+                onChange={setStoreBio}
+                placeholder="I've been weaving agaseke baskets for 12 years in Nyarugenge..."
+              />
+            </div>
             <p className="mt-1.5 text-xs text-muted">
-              {storeBio.length}/{MAX_BIO} characters
+              {stripHtml(storeBio).length}/{MAX_BIO} characters
             </p>
           </section>
 

@@ -18,6 +18,8 @@ export async function createOrder(
     customizationResponses?: CustomizationResponse[];
     referenceImageUrl?: string;
     customRequestNote?: string;
+    deliveryAddress?: string;
+    deliveryInstructions?: string;
   } = {},
 ): Promise<{ order: Order; redirectUrl?: string }> {
   return apiFetch<{ order: Order; redirectUrl?: string }>("/orders", {
@@ -30,6 +32,8 @@ export async function createOrder(
       ...(opts.customizationResponses?.length ? { customizationResponses: opts.customizationResponses } : {}),
       ...(opts.referenceImageUrl ? { referenceImageUrl: opts.referenceImageUrl } : {}),
       ...(opts.customRequestNote ? { customRequestNote: opts.customRequestNote } : {}),
+      ...(opts.deliveryAddress ? { deliveryAddress: opts.deliveryAddress } : {}),
+      ...(opts.deliveryInstructions ? { deliveryInstructions: opts.deliveryInstructions } : {}),
     }),
   });
 }

@@ -29,7 +29,7 @@ export default function CheckoutCallbackPage({
   searchParams: Promise<{ orderId?: string; OrderTrackingId?: string; OrderMerchantReference?: string }>;
 }) {
   const { firebaseUser: user, openAuthSheet } = useSession();
-  const [orderId, setOrderId] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null | undefined>(undefined);
   const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState(false);
@@ -40,7 +40,8 @@ export default function CheckoutCallbackPage({
       const search = await searchParams;
       if (cancelled) return;
       // Pesapal redirects back with OrderTrackingId; we locate the order by our own orderId.
-      setOrderId(search.orderId ?? null);
+      const cleaned = search.orderId?.trim() ?? "";
+      setOrderId(cleaned.length > 0 ? cleaned : null);
     };
     void run();
     return () => {
@@ -91,6 +92,23 @@ export default function CheckoutCallbackPage({
             >
               Sign in
             </button>
+          </>
+        ) : orderId === null ? (
+          <>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+              Missing order reference
+            </h1>
+            <p className="mt-3 text-sm text-secondary">
+              We couldn&apos;t find an order ID in this payment link. Check your orders list to confirm status.
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+              <Link href="/orders" className="btn btn-primary">
+                View my orders
+              </Link>
+              <Link href="/explore" className="btn btn-secondary">
+                Keep exploring
+              </Link>
+            </div>
           </>
         ) : error && !order ? (
           <>

@@ -39,6 +39,12 @@ function formatEscrowBadge(status: string): { label: string; cls: string } {
       cls: "border-amber-300 bg-amber-50 text-amber-900",
     };
   }
+  if (status === "failed") {
+    return {
+      label: "Payment Failed",
+      cls: "border-rose-300 bg-rose-50 text-rose-800",
+    };
+  }
   return {
     label: "Paid · Escrow Protected",
     cls: "border-[#C1622D]/30 bg-[#FBF8F3] text-[#9A491E]",
@@ -116,6 +122,12 @@ export function InvoiceSheet({ invoice }: { invoice: InvoiceData }) {
             )}
             {invoice.buyer.address && (
               <p className="text-xs text-[#57534E]">{invoice.buyer.address}</p>
+            )}
+            {invoice.buyer.deliveryInstructions && (
+              <div className="mt-2 rounded-lg border border-[#E7E0D5] bg-[#FBF8F3]/70 px-2.5 py-2 text-xs text-[#57534E]">
+                <span className="font-semibold text-[#1C1917]">Delivery instructions: </span>
+                <span className="whitespace-pre-line">{invoice.buyer.deliveryInstructions}</span>
+              </div>
             )}
             <p className="pt-1.5 text-[11px] text-[#78716C]">
               Payment: <span className="font-medium text-[#1C1917]">{invoice.paymentMethodLabel}</span>

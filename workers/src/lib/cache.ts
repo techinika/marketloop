@@ -50,3 +50,13 @@ export async function cachePut<T>(key: string, value: T, ttlSeconds: number): Pr
     // best-effort: never let caching fail the request
   }
 }
+
+export async function cacheDelete(key: string): Promise<void> {
+  const cache = cacheBackend();
+  if (!cache) return;
+  try {
+    await cache.delete(key);
+  } catch {
+    // best-effort: never let cache invalidation fail the request
+  }
+}

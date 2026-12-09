@@ -48,6 +48,7 @@ export interface LocalOrder {
   buyerName: string;
   buyerPhone: string;
   deliveryAddress: string;
+  deliveryInstructions?: string;
   paymentMethod: "momo" | "card";
   status: "confirmed" | "in_production" | "delivered";
   createdAt: string;

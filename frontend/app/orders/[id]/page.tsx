@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, mediaUrl } from "@/lib/api";
+import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/api";
+import { stripHtml } from "@/lib/html";
 import { useSession } from "@/components/SessionContext";
 import {
   confirmDelivery,
@@ -36,6 +37,7 @@ import { useToast } from "@/components/ui/Toast";
 import { StepTracker } from "@/components/ui/StepTracker";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RatingBadge, StarRating } from "@/components/ui/Rating";
+import { RichText } from "@/components/ui/RichText";
 
 const STATUS_BADGE: Record<Order["escrowStatus"], { label: string; cls: string }> = {
   pending_payment: { label: "Awaiting payment", cls: "badge-warning" },
@@ -377,6 +379,21 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   }
 
   if (!detail) {
+    if (error) {
+      return (
+        <div className="container-page max-w-2xl py-16">
+          <EmptyState
+            icon="inbox"
+            title="Couldn't load this order"
+            description={error}
+          >
+            <Link href="/orders" className="btn btn-primary">
+              Back to orders
+            </Link>
+          </EmptyState>
+        </div>
+      );
+    }
     return (
       <div className="container-page max-w-2xl py-16">
         <div className="flex flex-col gap-4">
@@ -384,7 +401,6 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
             <div key={i} className="skeleton h-16 w-full rounded-card" />
           ))}
         </div>
-        {error && <p className="mt-4 text-sm text-danger">{error}</p>}
       </div>
     );
   }
@@ -408,6 +424,9 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   const optionById = new Map(
     (fullProduct?.customizationOptions ?? []).map((o) => [o.id, o]),
   );
+  const hasDeliveryDetails =
+    Boolean(order.deliveryAddress) ||
+    Boolean(order.deliveryInstructions && stripHtml(order.deliveryInstructions));
   const hasOrderBrief =
     briefOptions.length > 0 ||
     Boolean(order.referenceImageUrl) ||
@@ -471,6 +490,7 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
                 alt={product.title}
                 width={64}
                 height={64}
+                unoptimized={isInlineMedia(mediaUrl(product.images[0]))}
                 className="size-16 rounded-xl object-cover"
               />
             ) : (
@@ -545,6 +565,7 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
                             alt={opt?.label ?? "Reference"}
                             width={64}
                             height={64}
+                            unoptimized={isInlineMedia(mediaUrl(resp.value))}
                             className="ml-auto size-16 rounded-lg object-cover"
                           />
                         ) : (
@@ -564,6 +585,7 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
                   alt="Reference"
                   width={160}
                   height={160}
+                  unoptimized={isInlineMedia(mediaUrl(order.referenceImageUrl))}
                   className="mt-1.5 h-32 w-32 rounded-lg object-cover"
                 />
               </div>
@@ -571,15 +593,37 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
             {order.customRequestNote && (
               <div className="mt-3">
                 <p className="text-xs font-medium text-secondary">Your notes</p>
-                <p className="mt-1 whitespace-pre-wrap text-sm leading-5 text-foreground">
-                  {order.customRequestNote}
-                </p>
+                <RichText
+                  html={order.customRequestNote}
+                  className="mt-1 text-sm leading-5 text-foreground"
+                />
               </div>
             )}
             {fullProduct?.productionTimeDays != null && fullProduct.productionTimeDays > 0 && (
               <p className="mt-3 border-t border-border pt-3 text-xs text-muted">
                 Production estimate · ~{fullProduct.productionTimeDays} days
               </p>
+            )}
+          </div>
+        )}
+
+        {hasDeliveryDetails && (
+          <div className="mt-6 rounded-xl border border-border bg-background p-4 text-sm">
+            <p className="font-medium text-foreground">Delivery details</p>
+            {order.deliveryAddress && (
+              <div className="mt-2.5">
+                <p className="text-xs font-medium text-secondary">Delivery address / landmark</p>
+                <p className="mt-1 text-sm text-foreground">{order.deliveryAddress}</p>
+              </div>
+            )}
+            {order.deliveryInstructions && stripHtml(order.deliveryInstructions) && (
+              <div className="mt-3">
+                <p className="text-xs font-medium text-secondary">Delivery instructions</p>
+                <RichText
+                  html={order.deliveryInstructions}
+                  className="mt-1 text-sm leading-5 text-foreground"
+                />
+              </div>
             )}
           </div>
         )}

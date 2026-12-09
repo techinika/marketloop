@@ -3,7 +3,12 @@ import { Hono } from "hono";
 import { refreshExpiredReservation } from "../lib/bids";
 import { firestoreFromEnv } from "../lib/firestore";
 import { httpError } from "../lib/http";
-import { BadRequestError, asString } from "../lib/validation";
+import {
+  BadRequestError,
+  asString,
+  sanitizeRichHtml,
+  stripHtmlTags,
+} from "../lib/validation";
 import { authMiddleware } from "../middleware/auth";
 import { collections, type Product, type User } from "../models";
 import type { AppEnv } from "../types";
@@ -11,7 +16,7 @@ import type { AppEnv } from "../types";
 export const artisanRoutes = new Hono<AppEnv>();
 
 const MAX_STORE_NAME = 60;
-const MAX_STORE_BIO = 500;
+const MAX_STORE_BIO = 5000;
 const MAX_REGION = 60;
 const MAX_SPECIALTIES = 10;
 const MAX_SPECIALTY_LENGTH = 30;
@@ -50,8 +55,15 @@ function isShop(user: User): boolean {
 
 function asStoreText(value: unknown, label: string, max: number): string | null {
   if (value === undefined || value === null || value === "") return null;
-  const cleaned = asString(value, label, max, 1);
-  return cleaned;
+  const cleaned = asString(value, label, max, 1).trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function asStoreBio(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  const raw = asString(value, "storeBio", MAX_STORE_BIO, 1);
+  const cleaned = sanitizeRichHtml(raw);
+  return stripHtmlTags(cleaned).length === 0 ? null : cleaned;
 }
 
 function asSpecialties(value: unknown): string[] {
@@ -163,7 +175,7 @@ artisanRoutes.patch("/me", authMiddleware, async (c) => {
   const updates: Partial<User> = {};
   try {
     if (body.storeName !== undefined) updates.storeName = asStoreText(body.storeName, "storeName", MAX_STORE_NAME);
-    if (body.storeBio !== undefined) updates.storeBio = asStoreText(body.storeBio, "storeBio", MAX_STORE_BIO);
+    if (body.storeBio !== undefined) updates.storeBio = asStoreBio(body.storeBio);
     if (body.storeRegion !== undefined) updates.storeRegion = asStoreText(body.storeRegion, "storeRegion", MAX_REGION);
     if (body.specialties !== undefined) updates.specialties = asSpecialties(body.specialties);
     if (body.photoUrl !== undefined) {

@@ -16,17 +16,27 @@ import {
 import { invoiceFromLocalOrder } from "@/lib/invoices";
 import { DocumentModal } from "@/components/documents/DocumentModal";
 import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
+import { RichText } from "@/components/ui/RichText";
+import { RichTextEditor } from "@/components/ui/RichTextEditor";
+import { sanitizeDescription, stripHtml } from "@/lib/html";
 import { cn } from "@/lib/cn";
 
 export function CartDrawer() {
-  const { items, count, isOpen, closeCart, updateQuantity, removeItem, clearCart } = useCart();
   const { user } = useSession();
+  return <CartDrawerPanel key={user?.uid ?? "guest"} />;
+}
+
+function CartDrawerPanel() {
+  const { items, count, isOpen, closeCart, updateQuantity, removeItem, clearCart } = useCart();
+  const { user, saveDeliveryAddress } = useSession();
   const { toast } = useToast();
 
   const [step, setStep] = useState<"bag" | "checkout" | "receipt">("bag");
-  const [buyerName, setBuyerName] = useState("");
-  const [buyerPhone, setBuyerPhone] = useState("");
-  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [buyerName, setBuyerName] = useState(() => user?.name ?? "");
+  const [buyerPhone, setBuyerPhone] = useState(() => user?.phone ?? "");
+  const [deliveryAddress, setDeliveryAddress] = useState(() => user?.savedDeliveryAddress ?? "");
+  const [saveAddressToAccount, setSaveAddressToAccount] = useState(false);
+  const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"momo" | "card">("momo");
   const [error, setError] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<LocalOrder | null>(null);
@@ -34,10 +44,13 @@ export function CartDrawer() {
 
   useEffect(() => {
     if (!isOpen || !user) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- prefill buyer details from active session
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- prefill buyer details when async profile loads
     setBuyerName((prev) => prev || user.name);
     if (user.phone) {
       setBuyerPhone((prev) => prev || user.phone || "");
+    }
+    if (user.savedDeliveryAddress) {
+      setDeliveryAddress((prev) => prev || user.savedDeliveryAddress || "");
     }
   }, [isOpen, user]);
 
@@ -67,23 +80,45 @@ export function CartDrawer() {
 
   if (!isOpen) return null;
 
-  const primaryCurrency = items[0]?.product.priceCurrency ?? "RWF";
-  const subtotal = items.reduce(
-    (sum, item) => sum + item.product.priceAmount * item.quantity,
-    0,
-  );
-  const deliveryFee = items.reduce(
-    (max, item) =>
-      item.product.deliveryFeePayer === "buyer"
-        ? Math.max(max, item.product.deliveryFee ?? 0)
-        : max,
-    0,
-  );
+  const currencies = Array.from(new Set(items.map((item) => item.product.priceCurrency)));
+  const hasMixedCurrencies = currencies.length > 1;
+  const primaryCurrency = currencies[0] ?? "RWF";
+  const subtotal = hasMixedCurrencies
+    ? 0
+    : items.reduce((sum, item) => sum + item.product.priceAmount * item.quantity, 0);
+  const deliveryFee = hasMixedCurrencies
+    ? 0
+    : items.reduce(
+        (max, item) =>
+          item.product.deliveryFeePayer === "buyer"
+            ? Math.max(max, item.product.deliveryFee ?? 0)
+            : max,
+        0,
+      );
   const total = subtotal + deliveryFee;
+
+  const groupedTotals = currencies.map((currency) => {
+    const currencyItems = items.filter((item) => item.product.priceCurrency === currency);
+    const curSubtotal = currencyItems.reduce(
+      (sum, item) => sum + item.product.priceAmount * item.quantity,
+      0,
+    );
+    const curDelivery = currencyItems.reduce(
+      (max, item) =>
+        item.product.deliveryFeePayer === "buyer"
+          ? Math.max(max, item.product.deliveryFee ?? 0)
+          : max,
+      0,
+    );
+    return { currency, subtotal: curSubtotal, delivery: curDelivery, total: curSubtotal + curDelivery };
+  });
 
   const handlePlaceOrder = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (hasMixedCurrencies) {
+      return setError("Please remove items from one currency so your order uses a single currency.");
+    }
     if (!buyerName.trim()) return setError("Please enter your full name.");
     if (!buyerPhone.trim()) return setError("Please enter your phone or MoMo number.");
     if (!deliveryAddress.trim()) return setError("Please enter a delivery address or city.");
@@ -108,7 +143,7 @@ export function CartDrawer() {
       (primaryArtisanId === "local-studio" ? localProfile?.storeRegion ?? null : null);
 
     const order: LocalOrder = {
-      id: `ORD-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      id: `ORD-${crypto.randomUUID().replace(/-/g, "").slice(0, 5).toUpperCase()}`,
       artisanId: primaryArtisanId,
       storeName: primaryStoreName,
       artisanName: primaryArtisanName,
@@ -149,6 +184,9 @@ export function CartDrawer() {
       buyerName: buyerName.trim(),
       buyerPhone: buyerPhone.trim(),
       deliveryAddress: deliveryAddress.trim(),
+      deliveryInstructions: stripHtml(deliveryInstructions)
+        ? sanitizeDescription(deliveryInstructions)
+        : undefined,
       paymentMethod,
       status: items.some((i) => i.product.productType === "made_to_order")
         ? "in_production"
@@ -156,8 +194,13 @@ export function CartDrawer() {
       createdAt: new Date().toISOString(),
     };
 
+    const trimmedAddress = deliveryAddress.trim();
     saveLocalOrder(order);
+    if (user && saveAddressToAccount && trimmedAddress) {
+      void saveDeliveryAddress(trimmedAddress).catch(() => {});
+    }
     clearCart();
+    setDeliveryInstructions("");
     setPlacedOrder(order);
     setStep("receipt");
     toast({
@@ -238,6 +281,15 @@ export function CartDrawer() {
                   <span className="text-secondary">Deliver to</span>
                   <span className="font-medium text-foreground">{placedOrder.deliveryAddress}</span>
                 </div>
+                {placedOrder.deliveryInstructions && (
+                  <div className="space-y-1">
+                    <span className="text-secondary">Delivery instructions</span>
+                    <RichText
+                      html={placedOrder.deliveryInstructions}
+                      className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                    />
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-secondary">Contact</span>
                   <span className="font-medium text-foreground">{placedOrder.buyerPhone}</span>
@@ -346,31 +398,47 @@ export function CartDrawer() {
                     </p>
                     {item.note && (
                       <p className="mt-1 text-xs italic text-secondary">
-                        Note: {item.note}
+                        Note: {stripHtml(item.note)}
                       </p>
                     )}
                     <div className="mt-3 flex items-center justify-between">
-                      <div className="inline-flex items-center rounded-lg border border-border bg-background">
-                        <button
-                          type="button"
-                          onClick={() => updateQuantity(item.product.id, item.quantity - 1)}
-                          aria-label="Decrease quantity"
-                          className="flex size-10 items-center justify-center text-secondary hover:text-foreground"
-                        >
-                          −
-                        </button>
-                        <span className="tabular-nums-price w-8 text-center text-xs font-medium text-foreground">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateQuantity(item.product.id, item.quantity + 1)}
-                          aria-label="Increase quantity"
-                          className="flex size-10 items-center justify-center text-secondary hover:text-foreground"
-                        >
-                          +
-                        </button>
-                      </div>
+                      {(() => {
+                        const isRtsItem = item.product.productType === "ready_to_ship";
+                        const maxQty =
+                          isRtsItem &&
+                          typeof item.product.quantityAvailable === "number" &&
+                          item.product.quantityAvailable > 0
+                            ? item.product.quantityAvailable
+                            : isRtsItem
+                              ? 20
+                              : 1;
+                        return (
+                          <div className="inline-flex items-center rounded-lg border border-border bg-background">
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item.product.id, item.quantity - 1)}
+                              aria-label="Decrease quantity"
+                              className="flex size-10 items-center justify-center text-secondary hover:text-foreground"
+                            >
+                              −
+                            </button>
+                            <span className="tabular-nums-price w-8 text-center text-xs font-medium text-foreground">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={item.quantity >= maxQty}
+                              onClick={() =>
+                                updateQuantity(item.product.id, Math.min(maxQty, item.quantity + 1))
+                              }
+                              aria-label="Increase quantity"
+                              className="flex size-10 items-center justify-center text-secondary hover:text-foreground disabled:opacity-40"
+                            >
+                              +
+                            </button>
+                          </div>
+                        );
+                      })()}
                       <p className="tabular-nums-price text-sm font-semibold text-foreground">
                         {formatPrice(
                           item.product.priceAmount * item.quantity,
@@ -419,12 +487,48 @@ export function CartDrawer() {
                 <input
                   id="bag-address"
                   type="text"
+                  maxLength={300}
                   value={deliveryAddress}
                   onChange={(e) => setDeliveryAddress(e.target.value)}
-                  placeholder="e.g. Kimihurura, Kigali"
+                  placeholder="e.g. Kimihurura, Kigali — street, house or landmark"
                   className="field w-full"
                   required
                 />
+                {user && (
+                  <label
+                    htmlFor="save-bag-address"
+                    className="mt-2.5 flex min-h-[40px] cursor-pointer items-start gap-2.5 select-none"
+                  >
+                    <input
+                      id="save-bag-address"
+                      type="checkbox"
+                      checked={saveAddressToAccount}
+                      onChange={(e) => setSaveAddressToAccount(e.target.checked)}
+                      className="mt-0.5 size-4 shrink-0 rounded border-border accent-accent"
+                    />
+                    <span className="text-xs leading-5 text-secondary">
+                      <span className="font-medium text-foreground">Save to my account</span>
+                      {" — "}reuse this delivery location on future orders.
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="bag-delivery-instructions">
+                  Delivery instructions (optional)
+                </label>
+                <RichTextEditor
+                  id="bag-delivery-instructions"
+                  ariaLabel="Custom delivery instructions"
+                  compact
+                  value={deliveryInstructions}
+                  onChange={setDeliveryInstructions}
+                  placeholder="Gate code, nearby landmark, preferred delivery hours, or fragile/gift notes..."
+                />
+                <p className="mt-1.5 text-xs text-muted">
+                  Shared with the artisan &amp; courier for drop-off coordination.
+                </p>
               </div>
 
               <div>
@@ -462,26 +566,41 @@ export function CartDrawer() {
         {/* Footer */}
         {items.length > 0 && step !== "receipt" && (
           <div className="border-t border-border bg-background px-6 py-5">
-            <div className="space-y-1.5 text-sm">
-              <div className="flex justify-between text-secondary">
-                <span>Subtotal</span>
-                <span className="tabular-nums-price">{formatPrice(subtotal, primaryCurrency)}</span>
+            {hasMixedCurrencies ? (
+              <div className="space-y-2 text-sm">
+                {groupedTotals.map((group) => (
+                  <div key={group.currency} className="flex justify-between font-medium text-foreground">
+                    <span>{group.currency} items total</span>
+                    <span className="tabular-nums-price">{formatPrice(group.total, group.currency)}</span>
+                  </div>
+                ))}
+                <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning">
+                  Your bag contains both RWF and USD items. Please check out one currency at a time.
+                </p>
               </div>
-              <div className="flex justify-between text-secondary">
-                <span>Delivery</span>
-                <span className="tabular-nums-price">
-                  {deliveryFee > 0 ? formatPrice(deliveryFee, primaryCurrency) : "Free"}
-                </span>
+            ) : (
+              <div className="space-y-1.5 text-sm">
+                <div className="flex justify-between text-secondary">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums-price">{formatPrice(subtotal, primaryCurrency)}</span>
+                </div>
+                <div className="flex justify-between text-secondary">
+                  <span>Delivery</span>
+                  <span className="tabular-nums-price">
+                    {deliveryFee > 0 ? formatPrice(deliveryFee, primaryCurrency) : "Free"}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-border pt-2.5 text-base font-semibold text-foreground">
+                  <span>Total</span>
+                  <span className="tabular-nums-price">{formatPrice(total, primaryCurrency)}</span>
+                </div>
               </div>
-              <div className="flex justify-between border-t border-border pt-2.5 text-base font-semibold text-foreground">
-                <span>Total</span>
-                <span className="tabular-nums-price">{formatPrice(total, primaryCurrency)}</span>
-              </div>
-            </div>
+            )}
 
             {step === "bag" ? (
               <button
                 type="button"
+                disabled={hasMixedCurrencies}
                 onClick={() => setStep("checkout")}
                 className="btn btn-primary mt-4 w-full"
               >
@@ -491,6 +610,7 @@ export function CartDrawer() {
               <button
                 type="submit"
                 form="simple-checkout-form"
+                disabled={hasMixedCurrencies}
                 className="btn btn-primary mt-4 w-full"
               >
                 Confirm order · {formatPrice(total, primaryCurrency)}

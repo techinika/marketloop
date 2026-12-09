@@ -5,7 +5,14 @@ import { refreshExpiredReservation } from "../lib/bids";
 import { DELIVERY_DEADLINE_MS, heldAmountFor, releaseToArtisan } from "../lib/escrow";
 import { firestoreFromEnv } from "../lib/firestore";
 import { httpError } from "../lib/http";
-import { asNumber, asOneOf, asString, BadRequestError } from "../lib/validation";
+import {
+  asNumber,
+  asOneOf,
+  asString,
+  BadRequestError,
+  sanitizeRichHtml,
+  stripHtmlTags,
+} from "../lib/validation";
 import { adjustMadeToOrderSlots } from "../lib/inventory";
 import {
   applyUserRating,
@@ -37,7 +44,9 @@ const MESSAGE_TEXT_MAX = 2000;
 const MAX_CUSTOMIZATION_RESPONSES = 30;
 const MAX_CUSTOMIZATION_VALUE = 1000;
 const MAX_REFERENCE_URL = 500;
-const MAX_REQUEST_NOTE = 2000;
+const MAX_REQUEST_NOTE = 5000;
+const MAX_DELIVERY_ADDRESS = 300;
+const MAX_DELIVERY_INSTRUCTIONS = 5000;
 const PAYMENT_PLANS = ["deposit", "full"] as const;
 
 /** Rounds to 2 decimals — money math for the deposit/final split. */
@@ -274,6 +283,8 @@ orderRoutes.post("/", authMiddleware, async (c) => {
   let customizationResponses: CustomizationResponse[];
   let referenceImageUrl: string | null;
   let customRequestNote: string | null;
+  let deliveryAddress: string | null;
+  let deliveryInstructions: string | null;
   let agreed = 0;
   let totalPaid = 0;
   let depositAmount = 0;
@@ -302,12 +313,45 @@ orderRoutes.post("/", authMiddleware, async (c) => {
       body.referenceImageUrl === ""
         ? null
         : asString(body.referenceImageUrl, "referenceImageUrl", MAX_REFERENCE_URL);
-    customRequestNote =
+    const rawRequestNote =
       body.customRequestNote === undefined ||
       body.customRequestNote === null ||
       body.customRequestNote === ""
         ? null
         : asString(body.customRequestNote, "customRequestNote", MAX_REQUEST_NOTE, 0);
+    const cleanedRequestNote = rawRequestNote ? sanitizeRichHtml(rawRequestNote) : null;
+    customRequestNote =
+      cleanedRequestNote && stripHtmlTags(cleanedRequestNote).length > 0
+        ? cleanedRequestNote
+        : null;
+    if (
+      body.deliveryAddress === undefined ||
+      body.deliveryAddress === null ||
+      body.deliveryAddress === ""
+    ) {
+      deliveryAddress = null;
+    } else {
+      const trimmedAddress = asString(
+        body.deliveryAddress,
+        "deliveryAddress",
+        MAX_DELIVERY_ADDRESS,
+        0,
+      ).trim();
+      deliveryAddress = trimmedAddress.length > 0 ? trimmedAddress : null;
+    }
+    const rawDeliveryInstructions =
+      body.deliveryInstructions === undefined ||
+      body.deliveryInstructions === null ||
+      body.deliveryInstructions === ""
+        ? null
+        : asString(body.deliveryInstructions, "deliveryInstructions", MAX_DELIVERY_INSTRUCTIONS, 0);
+    const cleanedDeliveryInstructions = rawDeliveryInstructions
+      ? sanitizeRichHtml(rawDeliveryInstructions)
+      : null;
+    deliveryInstructions =
+      cleanedDeliveryInstructions && stripHtmlTags(cleanedDeliveryInstructions).length > 0
+        ? cleanedDeliveryInstructions
+        : null;
     if (isRts && (customizationResponses.length > 0 || referenceImageUrl || customRequestNote)) {
       throw new BadRequestError(
         "Customization options are only available on made-to-order pieces",
@@ -315,6 +359,13 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     }
     if ((referenceImageUrl || customRequestNote) && product.allowsReferenceUpload === false) {
       throw new BadRequestError("This piece does not accept a reference image or custom request note");
+    }
+    let phoneNumber: string | null = null;
+    if (currency === "RWF") {
+      phoneNumber = typeof body.phoneNumber === "string" ? body.phoneNumber.trim() : "";
+      if (!PHONE_RE.test(phoneNumber)) {
+        throw new BadRequestError("A valid phone number is required for mobile money");
+      }
     }
     agreed = round2(agreedAmount + custom.additions);
     if (agreed < 0.01) {
@@ -338,7 +389,12 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     ],
     limit: 1,
   });
-  if (pending[0]) return c.json({ order: pending[0] });
+  if (pending[0]) {
+    return c.json({
+      order: pending[0],
+      ...(pending[0].paymentRedirectUrl ? { redirectUrl: pending[0].paymentRedirectUrl } : {}),
+    });
+  }
 
   // Reuse a failed order so the same idempotency key stays valid across retries.
   const failed = await db.queryCollection<Order>(collections.orders, {
@@ -371,9 +427,14 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     customizationResponses,
     referenceImageUrl,
     customRequestNote,
+    deliveryAddress,
+    deliveryInstructions,
     cancellationRequest: null,
     paymentProvider: currency === "RWF" ? "paypack" as const : "pesapal" as const,
     paymentReference: "",
+    paymentRedirectUrl: null,
+    finalPaymentReference: null,
+    finalPaymentRedirectUrl: null,
     buyerPhoneNumber: null,
     escrowStatus: "pending_payment" as const,
     buyerConfirmedDelivery: false,
@@ -398,9 +459,6 @@ orderRoutes.post("/", authMiddleware, async (c) => {
 
   if (currency === "RWF") {
     const phoneNumber = typeof body.phoneNumber === "string" ? body.phoneNumber.trim() : "";
-    if (!PHONE_RE.test(phoneNumber)) {
-      return httpError(c, 400, "A valid phone number is required for mobile money");
-    }
     try {
       const { ref } = await paypackFromEnv(c.env).cashin(depositAmount, phoneNumber, order.id);
       order = await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
@@ -442,7 +500,7 @@ orderRoutes.post("/", authMiddleware, async (c) => {
         countryCode: "RW",
         firstName: nameParts[0] ?? "Buyer",
         lastName: nameParts.slice(1).join(" "),
-        line1: "",
+        line1: deliveryAddress ?? "",
         city: "Kigali",
         state: "",
         postalCode: "",
@@ -451,6 +509,7 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     });
     order = await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
       paymentReference: orderTrackingId,
+      paymentRedirectUrl: redirectUrl,
       paymentProvider: "pesapal",
       updatedAt: now,
     });
@@ -623,7 +682,8 @@ orderRoutes.get("/:id/messages", authMiddleware, async (c) => {
     return httpError(c, 403, "Only the buyer or artisan can view this thread");
   }
 
-  const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") ?? "50")));
+  const parsedLimit = Number.parseInt(c.req.query("limit") ?? "50", 10);
+  const limit = Math.min(200, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 50));
   const before = c.req.query("before") ?? undefined;
   const result = await listMessages(c.env, order.id, { limit, before });
   return c.json(result);
@@ -967,7 +1027,10 @@ orderRoutes.post("/:id/pay-final", authMiddleware, async (c) => {
   // Idempotent: a remaining-balance charge is already in flight (the webhook
   // clears this on failure so the buyer can retry).
   if (order.finalPaymentReference) {
-    return c.json({ order });
+    return c.json({
+      order,
+      ...(order.finalPaymentRedirectUrl ? { redirectUrl: order.finalPaymentRedirectUrl } : {}),
+    });
   }
 
   const now = new Date().toISOString();
@@ -1019,7 +1082,7 @@ orderRoutes.post("/:id/pay-final", authMiddleware, async (c) => {
         countryCode: "RW",
         firstName: nameParts[0] ?? "Buyer",
         lastName: nameParts.slice(1).join(" "),
-        line1: "",
+        line1: order.deliveryAddress ?? "",
         city: "Kigali",
         state: "",
         postalCode: "",
@@ -1028,6 +1091,7 @@ orderRoutes.post("/:id/pay-final", authMiddleware, async (c) => {
     });
     const updated = await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
       finalPaymentReference: orderTrackingId,
+      finalPaymentRedirectUrl: redirectUrl,
       updatedAt: now,
     });
     return c.json({ order: updated, redirectUrl });

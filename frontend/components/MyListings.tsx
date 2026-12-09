@@ -8,6 +8,7 @@ import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { deleteLocalListing } from "@/lib/localMarket";
 import { fetchMyListings, updateProduct } from "@/lib/products";
 import type { Product } from "@/types";
+import { EditProductModal } from "@/components/EditProductModal";
 import { useToast } from "@/components/ui/Toast";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ListRowSkeleton } from "@/components/ui/Skeleton";
@@ -108,6 +109,7 @@ function MadeToOrderControls({
 export function MyListings() {
   const { toast } = useToast();
   const [products, setProducts] = useState<Product[] | null>(null);
+  const [editing, setEditing] = useState<Product | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -239,6 +241,13 @@ export function MyListings() {
                         Offers
                       </Link>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setEditing(product)}
+                      className="btn btn-secondary h-9 px-3 text-xs"
+                    >
+                      Edit
+                    </button>
                     <Link
                       href={`/product/${product.id}`}
                       className="btn btn-secondary h-9 px-3 text-xs"
@@ -271,6 +280,12 @@ export function MyListings() {
       )}
 
       {error && <p className="mt-4 text-sm text-danger">{error}</p>}
+
+      <EditProductModal
+        product={editing}
+        onClose={() => setEditing(null)}
+        onSaved={replaceProduct}
+      />
     </div>
   );
 }

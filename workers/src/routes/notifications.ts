@@ -13,8 +13,10 @@ notificationRoutes.use("*", authMiddleware);
 /** GET /notifications — the caller's notifications, newest first, paginated. */
 notificationRoutes.get("/", async (c) => {
   const user = c.get("user");
-  const page = Math.max(1, Number(c.req.query("page") ?? "1"));
-  const pageSize = Math.min(50, Math.max(1, Number(c.req.query("pageSize") ?? "20")));
+  const parsedPage = Number.parseInt(c.req.query("page") ?? "1", 10);
+  const parsedPageSize = Number.parseInt(c.req.query("pageSize") ?? "20", 10);
+  const page = Math.max(1, Number.isFinite(parsedPage) ? parsedPage : 1);
+  const pageSize = Math.min(50, Math.max(1, Number.isFinite(parsedPageSize) ? parsedPageSize : 20));
 
   const db = firestoreFromEnv(c.env);
   const notifications = await db.queryCollection<Notification>(collections.notifications, {
@@ -39,12 +41,14 @@ notificationRoutes.post("/read-all", async (c) => {
   });
 
   const now = new Date().toISOString();
-  for (const notification of unread) {
-    await db.updateDoc<Notification>(`${collections.notifications}/${notification.id}`, {
-      isRead: true,
-      updatedAt: now,
-    });
-  }
+  await Promise.all(
+    unread.map((notification) =>
+      db.updateDoc<Notification>(`${collections.notifications}/${notification.id}`, {
+        isRead: true,
+        updatedAt: now,
+      }),
+    ),
+  );
   return c.json({ updated: unread.length });
 });
 

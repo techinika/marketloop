@@ -21,6 +21,8 @@ const STATUS_OPTIONS: Array<{ value: EscrowStatus | ""; label: string }> = [
   { value: "held", label: "Held in escrow" },
   { value: "released", label: "Released" },
   { value: "refund_requested", label: "Needs review" },
+  { value: "refunded", label: "Refunded" },
+  { value: "failed", label: "Failed" },
   { value: "pending_payment", label: "Pending payment" },
 ];
 
@@ -35,8 +37,8 @@ function formatDate(iso: string): string {
 
 function statusClass(status: string): string {
   if (status === "released") return "text-success";
-  if (status === "refund_requested") return "text-danger";
-  if (status === "pending_payment") return "text-muted";
+  if (status === "refund_requested" || status === "failed") return "text-danger";
+  if (status === "pending_payment" || status === "refunded") return "text-muted";
   return "text-warning";
 }
 
@@ -170,8 +172,8 @@ export default function AdminOrdersPage() {
                   <td className="tabular-nums-price px-4 py-3 text-right font-medium text-foreground">
                     {formatPrice(row.amount, row.currency)}
                   </td>
-                  <td className={cn("px-4 py-3 text-xs font-medium", statusClass(row.escrowStatus))}>
-                    {row.escrowStatus.replace("_", " ")}
+                  <td className={cn("px-4 py-3 text-xs font-medium capitalize", statusClass(row.escrowStatus))}>
+                    {row.escrowStatus.replaceAll("_", " ")}
                   </td>
                   <td className="px-6 py-3 text-right">
                     <div className="inline-flex items-center gap-3">

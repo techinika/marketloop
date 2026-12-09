@@ -66,8 +66,10 @@ async function parseBody(c: Context<AdminRoutesEnv>): Promise<Record<string, unk
 /** GET /admin/orders — all orders, filterable by escrowStatus, needs-attention pinned first. */
 adminRoutes.get("/orders", async (c) => {
   const status = (c.req.query("status") ?? "").trim();
-  const page = Math.max(1, Number(c.req.query("page") ?? "1"));
-  const pageSize = Math.min(100, Math.max(1, Number(c.req.query("pageSize") ?? "50")));
+  const parsedPage = Number.parseInt(c.req.query("page") ?? "1", 10);
+  const parsedPageSize = Number.parseInt(c.req.query("pageSize") ?? "50", 10);
+  const page = Math.max(1, Number.isFinite(parsedPage) ? parsedPage : 1);
+  const pageSize = Math.min(100, Math.max(1, Number.isFinite(parsedPageSize) ? parsedPageSize : 50));
 
   const db = firestoreFromEnv(c.env);
   const orders = await db.queryCollection<Order>(collections.orders, {
@@ -279,8 +281,10 @@ adminRoutes.post("/orders/:id/force-release", async (c) => {
 /** GET /admin/users — paginated user list with wallet + listing/order counts. */
 adminRoutes.get("/users", async (c) => {
   const search = (c.req.query("search") ?? "").trim().toLowerCase();
-  const page = Math.max(1, Number(c.req.query("page") ?? "1"));
-  const pageSize = Math.min(100, Math.max(1, Number(c.req.query("pageSize") ?? "50")));
+  const parsedPage = Number.parseInt(c.req.query("page") ?? "1", 10);
+  const parsedPageSize = Number.parseInt(c.req.query("pageSize") ?? "50", 10);
+  const page = Math.max(1, Number.isFinite(parsedPage) ? parsedPage : 1);
+  const pageSize = Math.min(100, Math.max(1, Number.isFinite(parsedPageSize) ? parsedPageSize : 50));
 
   const db = firestoreFromEnv(c.env);
   const users = await db.queryCollection<User>(collections.users, {

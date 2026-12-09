@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { adminApproveVerification, adminListPendingVerifications, adminRejectVerification } from "@/lib/admin";
+import { mediaUrl } from "@/lib/publicApi";
 import { ID_DOCUMENT_LABELS } from "@/lib/verifications";
 import type { AdminVerificationRow } from "@/types";
 import { useToast } from "@/components/ui/Toast";
@@ -119,7 +120,7 @@ export default function AdminVerificationsPage() {
                       {row.photoUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={row.photoUrl}
+                          src={mediaUrl(row.photoUrl)}
                           alt={row.name}
                           className="size-9 rounded-full object-cover"
                           referrerPolicy="no-referrer"

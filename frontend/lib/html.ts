@@ -40,6 +40,7 @@ export function sanitizeDescription(html: string): string {
       "sup",
     ],
     ALLOWED_ATTR: ["href", "target", "rel", "title", "start"],
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|\/)/i,
   });
 }
 

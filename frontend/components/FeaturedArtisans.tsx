@@ -2,6 +2,8 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { RatingBadge } from "@/components/ui/Rating";
+import { stripHtml } from "@/lib/html";
+import { isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import type { ArtisanStorefront } from "@/types";
 
 function initials(name: string): string {
@@ -14,18 +16,22 @@ function initials(name: string): string {
 
 export function ArtisanCard({ artisan }: { artisan: ArtisanStorefront }) {
   const shopName = artisan.storeName?.trim() || artisan.name;
+  const resolvedPhoto = artisan.photoUrl ? mediaUrl(artisan.photoUrl) : null;
+  const bioPreview = artisan.storeBio ? stripHtml(artisan.storeBio) : "";
+
   return (
     <Link
       href={`/artisan/${artisan.uid}`}
       className="card-interactive flex flex-col gap-4 p-6"
     >
       <div className="flex items-center gap-3.5">
-        {artisan.photoUrl ? (
+        {resolvedPhoto ? (
           <Image
-            src={artisan.photoUrl}
+            src={resolvedPhoto}
             alt={shopName}
             width={48}
             height={48}
+            unoptimized={isInlineMedia(resolvedPhoto)}
             className="size-12 shrink-0 rounded-full border border-border object-cover"
           />
         ) : (
@@ -57,8 +63,8 @@ export function ArtisanCard({ artisan }: { artisan: ArtisanStorefront }) {
         </div>
       </div>
 
-      {artisan.storeBio && (
-        <p className="line-clamp-2 text-sm leading-6 text-secondary">{artisan.storeBio}</p>
+      {bioPreview && (
+        <p className="line-clamp-2 text-sm leading-6 text-secondary">{bioPreview}</p>
       )}
 
       <div className="mt-auto flex items-center justify-between border-t border-border pt-3 text-xs text-muted">

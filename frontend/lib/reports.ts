@@ -1,3 +1,4 @@
+import { stripHtml } from "@/lib/html";
 import {
   getLocalListings,
   getLocalOrders,
@@ -10,6 +11,7 @@ import type {
   AdminUserRow,
   Currency,
   DashboardOrder,
+  EscrowStatus,
   Product,
 } from "@/types";
 
@@ -30,6 +32,7 @@ export interface PlatformOrderRecord {
   buyerName: string;
   buyerPhone?: string | null;
   deliveryAddress?: string | null;
+  deliveryInstructions?: string | null;
   quantity: number;
   amount: number;
   deliveryFee: number;
@@ -38,7 +41,7 @@ export interface PlatformOrderRecord {
   platformFee: number;
   sellerNet: number;
   paymentMethod: "momo" | "card";
-  escrowStatus: "held" | "released" | "pending_payment" | "refund_requested";
+  escrowStatus: EscrowStatus;
   note?: string;
   source: "local" | "api";
 }
@@ -117,6 +120,24 @@ function toRwf(amount: number, currency: Currency): number {
   return currency === "USD" ? Math.round(amount * USD_TO_RWF) : amount;
 }
 
+function normalizeEscrowStatus(status: string | undefined): EscrowStatus {
+  if (
+    status === "pending_payment" ||
+    status === "held" ||
+    status === "released" ||
+    status === "refunded" ||
+    status === "refund_requested" ||
+    status === "failed"
+  ) {
+    return status;
+  }
+  return "held";
+}
+
+function isCountedInRevenue(status: EscrowStatus): boolean {
+  return status !== "refunded" && status !== "failed";
+}
+
 function isWithinPeriod(iso: string, period: ReportPeriod, nowMs: number): boolean {
   if (period === "all") return true;
   const ts = Date.parse(iso);
@@ -130,6 +151,9 @@ function localOrdersToRecords(orders: LocalOrder[], catalog: Product[]): Platfor
   const profile = getLocalStorefrontProfile();
   const records: PlatformOrderRecord[] = [];
   for (const order of orders) {
+    const cleanInstructions = order.deliveryInstructions
+      ? stripHtml(order.deliveryInstructions) || null
+      : null;
     for (const item of order.items) {
       const prod = byId.get(item.productId);
       const amount = item.priceAmount * item.quantity;
@@ -158,6 +182,7 @@ function localOrdersToRecords(orders: LocalOrder[], catalog: Product[]): Platfor
         prod?.region ??
         profile?.storeRegion ??
         null;
+      const cleanNote = item.note ? stripHtml(item.note) || undefined : undefined;
 
       records.push({
         id: order.id,
@@ -174,6 +199,7 @@ function localOrdersToRecords(orders: LocalOrder[], catalog: Product[]): Platfor
         buyerName: order.buyerName,
         buyerPhone: order.buyerPhone,
         deliveryAddress: order.deliveryAddress,
+        deliveryInstructions: cleanInstructions,
         quantity: item.quantity,
         amount,
         deliveryFee: order.items.length === 1 ? order.deliveryFee : 0,
@@ -183,7 +209,7 @@ function localOrdersToRecords(orders: LocalOrder[], catalog: Product[]): Platfor
         sellerNet: amount - fee,
         paymentMethod: order.paymentMethod,
         escrowStatus: order.status === "delivered" ? "released" : "held",
-        note: item.note,
+        note: cleanNote,
         source: "local",
       });
     }
@@ -206,14 +232,13 @@ function apiOrdersToRecords(
     const prod = byId.get(o.productId);
     const currency: Currency = o.currency === "USD" ? "USD" : "RWF";
     const fee = Math.round(o.agreedAmount * PLATFORM_FEE_RATE);
-    const escrowStatus: PlatformOrderRecord["escrowStatus"] =
-      o.escrowStatus === "released"
-        ? "released"
-        : o.escrowStatus === "refund_requested"
-          ? "refund_requested"
-          : o.escrowStatus === "pending_payment"
-            ? "pending_payment"
-            : "held";
+    const escrowStatus = normalizeEscrowStatus(o.escrowStatus);
+    const cleanInstructions = o.deliveryInstructions
+      ? stripHtml(o.deliveryInstructions) || null
+      : null;
+    const cleanNote = o.customRequestNote
+      ? stripHtml(o.customRequestNote) || undefined
+      : undefined;
     return {
       id: o.id,
       createdAt: o.createdAt,
@@ -228,6 +253,8 @@ function apiOrdersToRecords(
       artisanRegion: sellerFallback?.region ?? prod?.region ?? null,
       buyerName: o.buyer?.name ?? "Customer",
       buyerPhone: o.buyerPhoneNumber ?? null,
+      deliveryAddress: o.deliveryAddress ?? null,
+      deliveryInstructions: cleanInstructions,
       quantity: o.quantity ?? 1,
       amount: o.agreedAmount,
       deliveryFee: o.deliveryFee ?? 0,
@@ -237,6 +264,7 @@ function apiOrdersToRecords(
       sellerNet: o.agreedAmount - fee,
       paymentMethod: o.paymentProvider === "pesapal" ? "card" : "momo",
       escrowStatus,
+      note: cleanNote,
       source: "api",
     };
   });
@@ -343,14 +371,7 @@ export function buildPlatformReport(opts: {
       platformFee: fee,
       sellerNet: o.agreedAmount - fee,
       paymentMethod: o.paymentProvider === "pesapal" ? "card" : "momo",
-      escrowStatus:
-        o.escrowStatus === "released"
-          ? "released"
-          : o.escrowStatus === "refund_requested"
-            ? "refund_requested"
-            : o.escrowStatus === "pending_payment"
-              ? "pending_payment"
-              : "held",
+      escrowStatus: normalizeEscrowStatus(o.escrowStatus),
       source: "api",
     };
   });
@@ -363,6 +384,8 @@ export function buildPlatformReport(opts: {
     .filter((r) => isWithinPeriod(r.createdAt, period, nowMs))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
+  const revenueOrders = allOrders.filter((o) => isCountedInRevenue(o.escrowStatus));
+
   let totalGmvRwf = 0;
   let totalGmvUsd = 0;
   let platformFeesRwf = 0;
@@ -371,7 +394,7 @@ export function buildPlatformReport(opts: {
   let totalUnits = 0;
   let needsAttentionCount = 0;
 
-  for (const o of allOrders) {
+  for (const o of revenueOrders) {
     const rwf = toRwf(o.amount, o.currency);
     totalGmvRwf += rwf;
     if (o.currency === "USD") totalGmvUsd += o.amount;
@@ -403,7 +426,7 @@ export function buildPlatformReport(opts: {
   }
 
   const profile = getLocalStorefrontProfile();
-  if (catalog.length > 0 || allOrders.some((o) => o.artisanId === "local-studio")) {
+  if (catalog.length > 0 || revenueOrders.some((o) => o.artisanId === "local-studio")) {
     artisanMap.set("local-studio", {
       uid: "local-studio",
       name: profile?.artisanName?.trim() || profile?.storeName?.trim() || "Your Craft Studio",
@@ -420,7 +443,7 @@ export function buildPlatformReport(opts: {
     });
   }
 
-  for (const o of allOrders) {
+  for (const o of revenueOrders) {
     const existing = artisanMap.get(o.artisanId) ?? {
       uid: o.artisanId,
       name: o.artisanName,
@@ -443,9 +466,9 @@ export function buildPlatformReport(opts: {
   }
 
   const artisans = Array.from(artisanMap.values()).sort((a, b) => b.grossRwf - a.grossRwf);
-  const releasedCount = allOrders.filter((o) => o.escrowStatus === "released").length;
+  const releasedCount = revenueOrders.filter((o) => o.escrowStatus === "released").length;
   const fulfillmentRatePct =
-    allOrders.length > 0 ? Math.round((releasedCount / allOrders.length) * 100) : 0;
+    revenueOrders.length > 0 ? Math.round((releasedCount / revenueOrders.length) * 100) : 0;
 
   return {
     totalGmvRwf,
@@ -453,7 +476,7 @@ export function buildPlatformReport(opts: {
     platformFeesRwf,
     escrowHeldRwf,
     releasedRwf,
-    totalOrders: allOrders.length,
+    totalOrders: revenueOrders.length,
     totalUnits,
     activeListingsCount:
       opts.apiStats?.activeListings ?? catalog.filter((p) => p.status === "active").length,
@@ -461,9 +484,9 @@ export function buildPlatformReport(opts: {
     fulfillmentRatePct,
     needsAttentionCount,
     orders: allOrders,
-    categories: buildCategoryBreakdown(allOrders),
+    categories: buildCategoryBreakdown(revenueOrders),
     artisans,
-    trend: buildTrendBuckets(allOrders, period, nowMs),
+    trend: buildTrendBuckets(revenueOrders, period, nowMs),
   };
 }
 
@@ -510,6 +533,8 @@ export function buildSellerReport(opts: {
     .filter((r) => isWithinPeriod(r.createdAt, period, nowMs))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
+  const revenueOrders = orders.filter((o) => isCountedInRevenue(o.escrowStatus));
+
   let grossSalesRwf = 0;
   let netEarningsRwf = 0;
   let platformFeesRwf = 0;
@@ -519,7 +544,7 @@ export function buildSellerReport(opts: {
 
   const salesByProduct = new Map<string, { units: number; revenueRwf: number }>();
 
-  for (const o of orders) {
+  for (const o of revenueOrders) {
     const gross = toRwf(o.amount, o.currency);
     const fee = toRwf(o.platformFee, o.currency);
     const net = toRwf(o.sellerNet, o.currency);
@@ -551,13 +576,13 @@ export function buildSellerReport(opts: {
     platformFeesRwf,
     releasedEarningsRwf,
     escrowPendingRwf,
-    ordersCount: orders.length,
+    ordersCount: revenueOrders.length,
     unitsSold,
-    avgOrderRwf: orders.length > 0 ? Math.round(grossSalesRwf / orders.length) : 0,
+    avgOrderRwf: revenueOrders.length > 0 ? Math.round(grossSalesRwf / revenueOrders.length) : 0,
     products,
     orders,
-    categories: buildCategoryBreakdown(orders),
-    trend: buildTrendBuckets(orders, period, nowMs),
+    categories: buildCategoryBreakdown(revenueOrders),
+    trend: buildTrendBuckets(revenueOrders, period, nowMs),
   };
 }
 

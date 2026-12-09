@@ -10,6 +10,8 @@ import { createProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
 import { CATEGORIES, type Currency, type DeliveryFeePayer, type Product, type ProductType } from "@/types";
 import { cn } from "@/lib/cn";
+import { sanitizeDescription, stripHtml } from "@/lib/html";
+import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { useToast } from "@/components/ui/Toast";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -21,19 +23,6 @@ interface SelectedPhoto {
   previewUrl: string;
   file?: File;
   presetPath?: string;
-}
-
-function textToHtml(raw: string): string {
-  const escaped = raw
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-  return escaped
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => `<p>${p.replaceAll("\n", "<br />")}</p>`)
-    .join("");
 }
 
 export function SellForm() {
@@ -101,11 +90,11 @@ export function SellForm() {
     const days = Math.max(1, Math.min(365, Math.round(Number(productionTimeDays) || 7)));
 
     if (!title.trim()) return setError("Please give your piece a title.");
-    if (!description.trim()) return setError("Please add a short description.");
+    if (!stripHtml(description)) return setError("Please add a short description.");
     if (!Number.isFinite(price) || price <= 0) return setError("Please enter a valid price.");
     if (photos.length === 0) return setError("Add at least one photo of your craft.");
 
-    const htmlDescription = textToHtml(description.trim());
+    const htmlDescription = sanitizeDescription(description);
     const materialList = materials
       .split(/[\n,]+/)
       .map((m) => m.trim())
@@ -444,13 +433,12 @@ export function SellForm() {
               <label className="field-label" htmlFor="sell-description">
                 Description
               </label>
-              <textarea
+              <RichTextEditor
                 id="sell-description"
-                rows={4}
+                ariaLabel="Craft description"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={setDescription}
                 placeholder="Tell buyers about the materials, story, size, and care..."
-                className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm leading-6 text-foreground outline-none transition-colors placeholder:text-muted focus:border-accent"
               />
             </div>
           </div>

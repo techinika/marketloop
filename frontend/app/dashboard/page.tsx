@@ -7,11 +7,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { stripHtml } from "@/lib/html";
 import { useSession } from "@/components/SessionContext";
 import {
   deleteLocalListing,
   getLocalOrders,
   getLocalStorefrontProfile,
+  updateLocalListing,
   updateLocalOrderStatus,
   type LocalOrder,
 } from "@/lib/localMarket";
@@ -32,7 +34,9 @@ import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import { SellerReportSheet } from "@/components/documents/SellerReportDocument";
 import type { DashboardOrder, Product } from "@/types";
 import { cn } from "@/lib/cn";
+import { EditProductModal } from "@/components/EditProductModal";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { RichText } from "@/components/ui/RichText";
 import { useToast } from "@/components/ui/Toast";
 
 const RevenueBarChart = dynamic(
@@ -60,6 +64,8 @@ function formatDate(iso: string): string {
 function escrowLabel(status: string): { text: string; cls: string } {
   if (status === "released") return { text: "Released", cls: "text-success" };
   if (status === "refund_requested") return { text: "Refund requested", cls: "text-danger" };
+  if (status === "refunded") return { text: "Refunded", cls: "text-muted" };
+  if (status === "failed") return { text: "Payment failed", cls: "text-danger" };
   if (status === "pending_payment") return { text: "Awaiting payment", cls: "text-muted" };
   return { text: "In escrow", cls: "text-warning" };
 }
@@ -90,6 +96,7 @@ function DashboardInner() {
   } | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sync local orders and storefront profile
@@ -136,7 +143,7 @@ function DashboardInner() {
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, refreshTick]);
 
   const switchTab = (nextTab: DashboardTab) => {
     if (nextTab === "overview") router.push("/dashboard");
@@ -177,7 +184,11 @@ function DashboardInner() {
   const handleAdjustStock = async (product: Product, delta: number) => {
     const nextQty = Math.max(0, (product.quantityAvailable ?? 0) + delta);
     try {
-      await updateProduct(product.id, { quantityAvailable: nextQty });
+      if (product.id.startsWith("local-")) {
+        updateLocalListing(product.id, { quantityAvailable: nextQty });
+      } else {
+        await updateProduct(product.id, { quantityAvailable: nextQty });
+      }
       setRefreshTick((n) => n + 1);
       toast({
         title: "Stock updated",
@@ -195,7 +206,11 @@ function DashboardInner() {
   const handleToggleMto = async (product: Product) => {
     const nextAccepting = product.acceptingOrders === false;
     try {
-      await updateProduct(product.id, { acceptingOrders: nextAccepting });
+      if (product.id.startsWith("local-")) {
+        updateLocalListing(product.id, { acceptingOrders: nextAccepting });
+      } else {
+        await updateProduct(product.id, { acceptingOrders: nextAccepting });
+      }
       setRefreshTick((n) => n + 1);
       toast({
         title: nextAccepting ? "Accepting orders" : "Orders paused",
@@ -684,8 +699,9 @@ function DashboardInner() {
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
+                              disabled={(p.quantityAvailable ?? 0) <= 0}
                               onClick={() => handleAdjustStock(p, -1)}
-                              className="flex size-10 items-center justify-center rounded-lg border border-border text-sm hover:bg-surface-muted"
+                              className="flex size-10 items-center justify-center rounded-lg border border-border text-sm hover:bg-surface-muted disabled:opacity-40"
                               aria-label="Decrease stock"
                             >
                               −
@@ -713,6 +729,13 @@ function DashboardInner() {
                         )}
 
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingProduct(p)}
+                            className="btn btn-secondary min-h-[40px] px-3 text-xs"
+                          >
+                            Edit
+                          </button>
                           {p.isBiddingEnabled && p.status === "active" && (
                             <Link
                               href={`/sell/my-listings/${p.id}/bids`}
@@ -796,8 +819,9 @@ function DashboardInner() {
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
+                                  disabled={(p.quantityAvailable ?? 0) <= 0}
                                   onClick={() => handleAdjustStock(p, -1)}
-                                  className="flex size-8 items-center justify-center rounded border border-border text-xs hover:bg-surface-muted"
+                                  className="flex size-8 items-center justify-center rounded border border-border text-xs hover:bg-surface-muted disabled:opacity-40"
                                   aria-label="Decrease stock"
                                 >
                                   −
@@ -826,6 +850,13 @@ function DashboardInner() {
                           </td>
                           <td className="px-6 py-3.5 text-right">
                             <div className="inline-flex items-center gap-3 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => setEditingProduct(p)}
+                                className="font-medium text-accent hover:underline"
+                              >
+                                Edit
+                              </button>
                               {p.isBiddingEnabled && p.status === "active" && (
                                 <Link
                                   href={`/sell/my-listings/${p.id}/bids`}
@@ -922,7 +953,7 @@ function DashboardInner() {
                           </Link>
                           <p className="text-xs text-muted">
                             Qty {item.quantity}
-                            {item.note ? ` · Note: ${item.note}` : ""}
+                            {item.note && stripHtml(item.note) ? ` · Note: ${stripHtml(item.note)}` : ""}
                           </p>
                         </div>
                           <span className="tabular-nums-price text-sm text-secondary">
@@ -932,6 +963,16 @@ function DashboardInner() {
                       );
                     })}
                   </ul>
+
+                  {order.deliveryInstructions && stripHtml(order.deliveryInstructions) && (
+                    <div className="mt-3.5 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs">
+                      <p className="font-medium text-secondary">Delivery instructions</p>
+                      <RichText
+                        html={order.deliveryInstructions}
+                        className="mt-1 text-xs leading-5 text-foreground"
+                      />
+                    </div>
+                  )}
 
                   <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3.5">
                     <button
@@ -965,7 +1006,8 @@ function DashboardInner() {
                         {order.product?.title ?? "Handcraft order"}
                       </p>
                       <p className="mt-0.5 text-xs text-muted">
-                        {formatDate(order.createdAt)} · {order.escrowStatus}
+                        {formatDate(order.createdAt)} · {order.escrowStatus.replaceAll("_", " ")}
+                        {order.deliveryAddress ? ` · ${order.deliveryAddress}` : ""}
                       </p>
                     </div>
                     <p className="tabular-nums-price shrink-0 text-sm font-semibold text-foreground">
@@ -1003,6 +1045,17 @@ function DashboardInner() {
       >
         {activeInvoice && <InvoiceSheet invoice={activeInvoice} />}
       </DocumentModal>
+
+      <EditProductModal
+        product={editingProduct}
+        onClose={() => setEditingProduct(null)}
+        onSaved={(updated) => {
+          setApiListings((prev) =>
+            prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev,
+          );
+          setRefreshTick((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

@@ -36,3 +36,50 @@ export function asOneOf<T extends string>(
   }
   return value as T;
 }
+
+/**
+ * Defense-in-depth server sanitizer for rich-text fields (descriptions, studio
+ * bios, custom order notes). Strips active HTML elements (`<script>`,
+ * `<iframe>`, `<object>`, `<embed>`, `<style>`, `<svg>`, `<math>`, `<link>`,
+ * `<meta>`, `<base>`, `<form>`), inline `on*=` event handlers, and unsafe URL
+ * schemes (`javascript:`, `vbscript:`, `data:`).
+ */
+export function sanitizeRichHtml(html: string): string {
+  return html
+    .replace(/<(script|iframe|object|embed|style|svg|math|form)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<\/?(script|iframe|object|embed|style|svg|math|link|meta|base|form)\b[^>]*\/?>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s+style\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /\s+(href|src|xlink:href|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      (_match, attr: string, dq?: string, sq?: string, bare?: string) => {
+        const raw = (dq ?? sq ?? bare ?? "").trim();
+        const normalized = raw.replace(/[\u0000-\u001F\u007F\s]+/g, "").toLowerCase();
+        if (
+          normalized.startsWith("http://") ||
+          normalized.startsWith("https://") ||
+          normalized.startsWith("mailto:") ||
+          normalized.startsWith("/")
+        ) {
+          const escaped = raw.replace(/"/g, "&quot;");
+          return ` ${attr.toLowerCase()}="${escaped}"`;
+        }
+        return "";
+      },
+    )
+    .trim();
+}
+
+/** Plain-text view of rich HTML for empty-content checks. */
+export function stripHtmlTags(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}

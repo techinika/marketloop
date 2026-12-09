@@ -806,8 +806,19 @@ async function main(): Promise<void> {
       "reporting party notified their issue is under review",
     );
 
+    // ---- 12. Invalid pagination query params fall back safely -----------------
+    const badNotifPage = await app.request("/notifications?page=abc&pageSize=xyz", bearer(buyerToken), env);
+    assert(badNotifPage.status === 200, `invalid notification pagination should fall back cleanly, got ${badNotifPage.status}`);
+    const badNotifBody = (await badNotifPage.json()) as { page: number; pageSize: number };
+    assert(badNotifBody.page === 1 && badNotifBody.pageSize === 20, "notifications fallback defaults applied");
+
+    const badAdminPage = await app.request("/admin/orders?page=NaN&pageSize=bad", bearer(adminToken), env);
+    assert(badAdminPage.status === 200, `invalid admin orders pagination should fall back cleanly, got ${badAdminPage.status}`);
+    const badAdminBody = (await badAdminPage.json()) as { page: number; pageSize: number };
+    assert(badAdminBody.page === 1 && badAdminBody.pageSize === 50, "admin orders fallback defaults applied");
+
     console.log(
-      "ADMIN/NOTIFICATION TESTS PASSED (isAdmin gate, /auth/me, notifications + read semantics, admin orders/users/stats, mark-refunded, force-release, needs-attention ordering, /orders/mine + /orders/sales)",
+      "ADMIN/NOTIFICATION TESTS PASSED (isAdmin gate, /auth/me, notifications + read semantics, admin orders/users/stats, mark-refunded, force-release, needs-attention ordering, /orders/mine + /orders/sales, pagination fallback)",
     );
   } finally {
     jwksServer.close();

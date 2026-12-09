@@ -12,6 +12,7 @@ export {
   ApiError,
   publicFetch,
   mediaUrl,
+  isInlineMedia,
   formatPrice,
 } from "@/lib/publicApi";
 import { ApiError, parseErrorMessage, withTimeout } from "@/lib/publicApi";

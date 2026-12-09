@@ -64,6 +64,9 @@ export function ProductDetail({
       setError(null);
       setNotFound(false);
       setData(null);
+      setSelectedImage(0);
+      setQuantity(1);
+      setCustomNote("");
       try {
         const res = await fetchProduct(id);
         if (cancelled) return;
@@ -158,7 +161,8 @@ export function ProductDetail({
     isRts && typeof product.quantityAvailable === "number" && product.quantityAvailable > 0
       ? product.quantityAvailable
       : 99;
-  const isSoldOut = isRts && product.quantityAvailable === 0;
+  const isSoldOut =
+    product.status === "sold_out" || (isRts && (product.quantityAvailable ?? 0) <= 0);
   const isMtoPaused = product.productType === "made_to_order" && product.acceptingOrders === false;
   const isBuyable =
     product.status === "active" &&
@@ -326,30 +330,32 @@ export function ProductDetail({
               </button>
             ) : isBuyable ? (
               <div className="flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-sm font-medium text-foreground">Quantity</span>
-                  <div className="inline-flex items-center rounded-lg border border-border bg-background">
-                    <button
-                      type="button"
-                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      aria-label="Decrease quantity"
-                      className="flex size-9 items-center justify-center text-secondary hover:text-foreground"
-                    >
-                      −
-                    </button>
-                    <span className="tabular-nums-price w-9 text-center text-sm font-medium text-foreground">
-                      {quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setQuantity((q) => Math.min(maxStock, q + 1))}
-                      aria-label="Increase quantity"
-                      className="flex size-9 items-center justify-center text-secondary hover:text-foreground"
-                    >
-                      +
-                    </button>
+                {isRts && (
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-sm font-medium text-foreground">Quantity</span>
+                    <div className="inline-flex items-center rounded-lg border border-border bg-background">
+                      <button
+                        type="button"
+                        onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                        aria-label="Decrease quantity"
+                        className="flex size-9 items-center justify-center text-secondary hover:text-foreground"
+                      >
+                        −
+                      </button>
+                      <span className="tabular-nums-price w-9 text-center text-sm font-medium text-foreground">
+                        {quantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setQuantity((q) => Math.min(maxStock, q + 1))}
+                        aria-label="Increase quantity"
+                        className="flex size-9 items-center justify-center text-secondary hover:text-foreground"
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {(product.productType === "made_to_order" || product.isCustomizable) && (
                   <div>
@@ -501,11 +507,11 @@ export function ProductDetail({
           >
             {artisan.photoUrl ? (
               <Image
-                src={artisan.photoUrl}
+                src={mediaUrl(artisan.photoUrl)}
                 alt={artisan.name}
                 width={44}
                 height={44}
-                unoptimized={isInlineMedia(artisan.photoUrl)}
+                unoptimized={isInlineMedia(mediaUrl(artisan.photoUrl))}
                 className="size-11 shrink-0 rounded-full border border-border object-cover"
               />
             ) : (

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { formatPrice, mediaUrl } from "@/lib/api";
+import { stripHtml } from "@/lib/html";
 import { adminFetchOrder, adminForceRelease, adminMarkRefunded } from "@/lib/admin";
 import { invoiceFromAdminDetail } from "@/lib/invoices";
 import { DocumentModal } from "@/components/documents/DocumentModal";
@@ -12,6 +13,7 @@ import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import type { AdminOrderDetail, EscrowStatus } from "@/types";
 import { cn } from "@/lib/cn";
 import { RatingBadge } from "@/components/ui/Rating";
+import { RichText } from "@/components/ui/RichText";
 
 const STATUS_BADGE: Record<EscrowStatus, string> = {
   pending_payment: "badge-warning",
@@ -133,7 +135,7 @@ export default function AdminOrderDetailPage() {
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Order {order.id.slice(0, 8)}</h1>
         <div className="flex items-center gap-2.5">
           <span className={cn("badge", STATUS_BADGE[order.escrowStatus])}>
-            {order.escrowStatus.replace("_", " ")}
+            {order.escrowStatus.replaceAll("_", " ")}
           </span>
           <button
             type="button"
@@ -263,6 +265,42 @@ export default function AdminOrderDetailPage() {
           </div>
         </section>
       </div>
+
+      {(order.deliveryAddress ||
+        (order.deliveryInstructions && stripHtml(order.deliveryInstructions)) ||
+        (order.customRequestNote && stripHtml(order.customRequestNote))) && (
+        <section className="card mt-6 p-5">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Delivery &amp; order notes
+          </h2>
+          <div className="mt-3 space-y-3 text-sm">
+            {order.deliveryAddress && (
+              <div>
+                <p className="text-xs font-medium text-muted">Delivery address / landmark</p>
+                <p className="mt-1 text-foreground">{order.deliveryAddress}</p>
+              </div>
+            )}
+            {order.deliveryInstructions && stripHtml(order.deliveryInstructions) && (
+              <div>
+                <p className="text-xs font-medium text-muted">Delivery instructions</p>
+                <RichText
+                  html={order.deliveryInstructions}
+                  className="mt-1 text-sm leading-5 text-foreground"
+                />
+              </div>
+            )}
+            {order.customRequestNote && stripHtml(order.customRequestNote) && (
+              <div>
+                <p className="text-xs font-medium text-muted">Custom craft request note</p>
+                <RichText
+                  html={order.customRequestNote}
+                  className="mt-1 text-sm leading-5 text-foreground"
+                />
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {(canMarkRefunded || canForceRelease) && (
         <section className="card mt-6 p-5">

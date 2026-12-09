@@ -49,6 +49,8 @@ function formatDate(iso: string): string {
 function escrowText(status: string): { label: string; cls: string } {
   if (status === "released") return { label: "Released", cls: "text-success" };
   if (status === "refund_requested") return { label: "Needs review", cls: "text-danger" };
+  if (status === "refunded") return { label: "Refunded", cls: "text-muted" };
+  if (status === "failed") return { label: "Failed", cls: "text-danger" };
   if (status === "pending_payment") return { label: "Pending payment", cls: "text-muted" };
   return { label: "In escrow", cls: "text-warning" };
 }

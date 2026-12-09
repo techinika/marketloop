@@ -1334,8 +1334,163 @@ async function main(): Promise<void> {
     const relistedHf = await db.getDoc<Product>(`${collections.products}/${forfeitProduct}`);
     assert(relistedHf!.status === "active", "product relisted after forfeiture");
 
+    // ---- H5. Delivery address & sanitized delivery instructions (RTS + MTO) ---
+    const rtsProdId = await createProduct(artisanToken, {
+      title: "Ready-to-ship Vase with Delivery Note",
+      priceAmount: 18000,
+      productType: "ready_to_ship",
+      quantityAvailable: 3,
+      allowsReferenceUpload: false,
+      isCustomizable: false,
+    });
+    const rtsOrderRes = await app.request(
+      "/orders",
+      json(buyerToken, {
+        productId: rtsProdId,
+        phoneNumber: "0788123456",
+        quantity: 1,
+        deliveryAddress: "KG 12 Ave, Kimihurura",
+        deliveryInstructions:
+          '<p onclick="evil()">Call <strong>0788 123 456</strong> at the green gate.<script>alert(1)</script></p>',
+      }),
+      env,
+    );
+    assert(rtsOrderRes.status === 200, `RTS order with deliveryInstructions failed with ${rtsOrderRes.status}`);
+    const rtsOrder = ((await rtsOrderRes.json()) as { order: Order & { id: string } }).order;
+    assert(rtsOrder.deliveryAddress === "KG 12 Ave, Kimihurura", "deliveryAddress stored on RTS order");
+    assert(
+      typeof rtsOrder.deliveryInstructions === "string" &&
+        rtsOrder.deliveryInstructions.includes("<strong>0788 123 456</strong>") &&
+        !rtsOrder.deliveryInstructions.includes("<script") &&
+        !rtsOrder.deliveryInstructions.includes("onclick"),
+      "deliveryInstructions sanitized and stored on RTS order",
+    );
+
+    const emptyInstProd = await createProduct(artisanToken, {
+      title: "Ready-to-ship Empty Instructions",
+      priceAmount: 12000,
+      productType: "ready_to_ship",
+      quantityAvailable: 2,
+    });
+    const emptyInstRes = await app.request(
+      "/orders",
+      json(buyerToken, {
+        productId: emptyInstProd,
+        phoneNumber: "0788123456",
+        deliveryAddress: "",
+        deliveryInstructions: "<p>   </p><br>",
+      }),
+      env,
+    );
+    assert(emptyInstRes.status === 200, `RTS order with empty instructions failed with ${emptyInstRes.status}`);
+    const emptyInstOrder = ((await emptyInstRes.json()) as { order: Order & { id: string } }).order;
+    assert(emptyInstOrder.deliveryAddress === null, "empty deliveryAddress normalizes to null");
+    assert(emptyInstOrder.deliveryInstructions === null, "empty HTML deliveryInstructions normalizes to null");
+
+    // ---- H6. Invalid phone pre-validation & savedDeliveryAddress profile ----
+    const phoneGuardProd = await createProduct(artisanToken, {
+      title: "Phone Guard RTS",
+      priceAmount: 15000,
+      productType: "ready_to_ship",
+      quantityAvailable: 2,
+    });
+    const badPhoneOrderRes = await app.request(
+      "/orders",
+      json(buyerToken, {
+        productId: phoneGuardProd,
+        phoneNumber: "not-a-phone",
+      }),
+      env,
+    );
+    assert(badPhoneOrderRes.status === 400, `invalid phoneNumber should return 400, got ${badPhoneOrderRes.status}`);
+    const orphaned = await db.queryCollection<Order>(collections.orders, {
+      filters: [{ field: "productId", op: "==", value: phoneGuardProd }],
+      limit: 5,
+    });
+    assert(orphaned.length === 0, "invalid phoneNumber must not create an orphaned pending_payment order");
+
+    const retryValidPhoneRes = await app.request(
+      "/orders",
+      json(buyerToken, {
+        productId: phoneGuardProd,
+        phoneNumber: "0788123456",
+      }),
+      env,
+    );
+    assert(retryValidPhoneRes.status === 200, "retry with valid phone should succeed");
+    const retryValidOrder = ((await retryValidPhoneRes.json()) as { order: Order & { id: string } }).order;
+    assert(retryValidOrder.paymentReference.length > 0, "valid retry initiates Paypack and sets paymentReference");
+
+    const unauthPatch = await app.request("/auth/me", { method: "PATCH", body: JSON.stringify({ savedDeliveryAddress: "Kigali" }) }, env);
+    assert(unauthPatch.status === 401, `unauthenticated PATCH /auth/me should be 401, got ${unauthPatch.status}`);
+
+    const tooLongAddr = await app.request(
+      "/auth/me",
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${buyerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ savedDeliveryAddress: "x".repeat(301) }),
+      },
+      env,
+    );
+    assert(tooLongAddr.status === 400, `overlong savedDeliveryAddress should be 400, got ${tooLongAddr.status}`);
+
+    const saveAddrRes = await app.request(
+      "/auth/me",
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${buyerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ savedDeliveryAddress: "  KG 14 Ave, Kimihurura  " }),
+      },
+      env,
+    );
+    assert(saveAddrRes.status === 200, `PATCH /auth/me failed with ${saveAddrRes.status}`);
+    const savedBody = (await saveAddrRes.json()) as { user: { savedDeliveryAddress: string | null } };
+    assert(savedBody.user.savedDeliveryAddress === "KG 14 Ave, Kimihurura", "trimmed savedDeliveryAddress returned");
+
+    const meAfterSave = await app.request("/auth/me", bearer(buyerToken), env);
+    assert(meAfterSave.status === 200, "GET /auth/me succeeds");
+    const meBody = (await meAfterSave.json()) as { user: { savedDeliveryAddress: string | null; phone: string | null } };
+    assert(meBody.user.savedDeliveryAddress === "KG 14 Ave, Kimihurura", "GET /auth/me surfaces savedDeliveryAddress");
+    assert(meBody.user.phone === "0788123456", "GET /auth/me surfaces saved phone");
+
+    // ---- H7. Pesapal retry returns redirectUrl + whitespace deliveryAddress --
+    const usdRetryProd = await createProduct(artisanToken, {
+      title: "USD Retry Vase",
+      priceAmount: 45,
+      priceCurrency: "USD",
+      productType: "ready_to_ship",
+      quantityAvailable: 3,
+    });
+    const usdFirst = await app.request(
+      "/orders",
+      json(buyerToken, {
+        productId: usdRetryProd,
+        deliveryAddress: "   ",
+      }),
+      env,
+    );
+    assert(usdFirst.status === 200, `USD order failed with ${usdFirst.status}`);
+    const usdFirstBody = (await usdFirst.json()) as { order: Order & { id: string }; redirectUrl?: string };
+    assert(
+      typeof usdFirstBody.redirectUrl === "string" && usdFirstBody.redirectUrl.startsWith("https://"),
+      "initial USD order returns redirectUrl",
+    );
+    assert(usdFirstBody.order.deliveryAddress === null, "whitespace-only deliveryAddress normalizes to null");
+    assert(usdFirstBody.order.paymentRedirectUrl === usdFirstBody.redirectUrl, "paymentRedirectUrl persisted on order");
+
+    const usdRetry = await app.request(
+      "/orders",
+      json(buyerToken, { productId: usdRetryProd }),
+      env,
+    );
+    assert(usdRetry.status === 200, `USD retry failed with ${usdRetry.status}`);
+    const usdRetryBody = (await usdRetry.json()) as { order: Order & { id: string }; redirectUrl?: string };
+    assert(usdRetryBody.order.id === usdFirstBody.order.id, "USD retry reuses pending_payment order");
+    assert(usdRetryBody.redirectUrl === usdFirstBody.redirectUrl, "USD retry preserves redirectUrl");
+
     console.log(
-      "ORDER TESTS PASSED (escrow lifecycle, paypack webhooks + signature, pesapal IPN, delivery release math, auto-refund, wallet withdraw, made-to-order deposit/final, customization, cancellation split, forfeiture)",
+      "ORDER TESTS PASSED (escrow lifecycle, paypack webhooks + signature, pesapal IPN, delivery release math, auto-refund, wallet withdraw, made-to-order deposit/final, customization, cancellation split, forfeiture, delivery instructions, saved address, pesapal retry)",
     );
   } finally {
     jwksServer.close();

@@ -27,6 +27,7 @@ export interface SessionUser {
   name: string;
   email: string;
   phone?: string;
+  savedDeliveryAddress?: string | null;
   photoUrl?: string | null;
   role: UserRole;
   isSeller: boolean;
@@ -39,6 +40,7 @@ interface InstantAccount {
   name: string;
   email: string;
   phone?: string;
+  savedDeliveryAddress?: string | null;
   role: UserRole;
 }
 
@@ -78,6 +80,7 @@ interface SessionContextValue {
   continueWithGoogle: (preferredRole?: UserRole) => Promise<void>;
   signInInstant: (input: { name: string; emailOrPhone: string; role: UserRole }) => void;
   upgradeRole: (role: UserRole) => void;
+  saveDeliveryAddress: (address: string | null) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -137,6 +140,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         uid: firebaseUser.uid,
         name: firebaseUser.displayName ?? firebaseUser.email ?? "Handi Member",
         email: firebaseUser.email ?? "",
+        phone: backendProfile?.phone ?? undefined,
+        savedDeliveryAddress: backendProfile?.savedDeliveryAddress ?? null,
         photoUrl: firebaseUser.photoURL,
         role: isAdmin ? "admin" : isSeller ? "seller" : "buyer",
         isSeller,
@@ -150,6 +155,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         name: instantAccount.name,
         email: instantAccount.email,
         phone: instantAccount.phone,
+        savedDeliveryAddress: instantAccount.savedDeliveryAddress ?? null,
         photoUrl: null,
         role: instantAccount.role,
         isSeller: instantAccount.role === "seller" || instantAccount.role === "admin",
@@ -255,6 +261,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [instantAccount, firebaseUser],
   );
 
+  const saveDeliveryAddress = useCallback(
+    async (address: string | null) => {
+      const cleaned = address?.trim() ? address.trim().slice(0, 300) : null;
+      if (firebaseUser) {
+        const res = await apiFetch<{ user: AuthUser }>("/auth/me", {
+          method: "PATCH",
+          body: JSON.stringify({ savedDeliveryAddress: cleaned }),
+        });
+        setBackendProfile(res.user);
+        return;
+      }
+      if (instantAccount) {
+        const next: InstantAccount = {
+          ...instantAccount,
+          savedDeliveryAddress: cleaned,
+        };
+        writeInstantAccount(next);
+        setInstantAccount(next);
+      }
+    },
+    [firebaseUser, instantAccount],
+  );
+
   const signOut = useCallback(async () => {
     writeInstantAccount(null);
     setInstantAccount(null);
@@ -279,6 +308,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       continueWithGoogle,
       signInInstant,
       upgradeRole,
+      saveDeliveryAddress,
       signOut,
     }),
     [
@@ -294,6 +324,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       continueWithGoogle,
       signInInstant,
       upgradeRole,
+      saveDeliveryAddress,
       signOut,
     ],
   );

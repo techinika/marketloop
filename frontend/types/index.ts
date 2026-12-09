@@ -139,6 +139,8 @@ export interface AuthUser {
   name: string | null;
   picture: string | null;
   isAdmin?: boolean;
+  phone?: string | null;
+  savedDeliveryAddress?: string | null;
   /** Set once the phone number was confirmed via OTP. */
   phoneVerifiedAt?: string | null;
   verificationStatus?: VerificationStatus;
@@ -198,6 +200,8 @@ export interface User {
   storeRegion?: string | null;
   /** Craft specialties (e.g. ["Basketry", "Batik"]). */
   specialties?: string[];
+  /** Buyer's saved default delivery address / landmark for reuse at checkout. */
+  savedDeliveryAddress?: string | null;
 }
 
 /** Explore feed ordering (GET /products?sortBy=). */
@@ -375,8 +379,12 @@ export interface Order {
   paymentProvider: PaymentProvider;
   /** Paypack cashin ref, or Pesapal order_tracking_id (the up-front charge). */
   paymentReference: string;
+  /** Stored Pesapal checkout URL for the up-front charge so retries return the redirect link. */
+  paymentRedirectUrl?: string | null;
   /** Ref/tracking id of the remaining-balance charge (deposit plan, pay-final). */
   finalPaymentReference?: string | null;
+  /** Stored Pesapal checkout URL for the remaining-balance charge on retries. */
+  finalPaymentRedirectUrl?: string | null;
   /** MoMo number the buyer paid from (needed for RWF auto-refunds). */
   buyerPhoneNumber: string | null;
   escrowStatus: EscrowStatus;
@@ -400,6 +408,10 @@ export interface Order {
   referenceImageUrl?: string | null;
   /** Buyer's free-text description of what they want. */
   customRequestNote?: string | null;
+  /** Buyer's delivery address or landmark for courier delivery. */
+  deliveryAddress?: string | null;
+  /** Buyer's custom delivery instructions (sanitized rich HTML). */
+  deliveryInstructions?: string | null;
   /** Buyer's mid-production cancellation request, if any. */
   cancellationRequest?: CancellationRequest | null;
   buyerConfirmedDelivery: boolean;

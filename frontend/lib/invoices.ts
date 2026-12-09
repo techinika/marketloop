@@ -1,3 +1,4 @@
+import { stripHtml } from "@/lib/html";
 import { getLocalStorefrontProfile, type LocalOrder } from "@/lib/localMarket";
 import type { PlatformOrderRecord } from "@/lib/reports";
 import type {
@@ -38,6 +39,7 @@ export interface InvoiceData {
     name: string;
     contact?: string | null;
     address?: string | null;
+    deliveryInstructions?: string | null;
   };
   seller: {
     storeName: string;
@@ -51,6 +53,12 @@ export interface InvoiceData {
 
 function toCurrency(val: string | undefined): Currency {
   return val === "USD" ? "USD" : "RWF";
+}
+
+function plainTextOrNull(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = stripHtml(raw);
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 export function invoiceFromLocalOrder(
@@ -101,6 +109,7 @@ export function invoiceFromLocalOrder(
       name: order.buyerName,
       contact: order.buyerPhone,
       address: order.deliveryAddress,
+      deliveryInstructions: plainTextOrNull(order.deliveryInstructions),
     },
     seller: {
       storeName,
@@ -116,7 +125,7 @@ export function invoiceFromLocalOrder(
       unitPrice: item.priceAmount,
       lineTotal: item.priceAmount * item.quantity,
       currency: item.currency,
-      note: item.note,
+      note: plainTextOrNull(item.note) ?? undefined,
     })),
     audience,
   };
@@ -155,6 +164,8 @@ export function invoiceFromOrderDetail(
     buyer: {
       name: buyer.name,
       contact: order.buyerPhoneNumber,
+      address: order.deliveryAddress ?? null,
+      deliveryInstructions: plainTextOrNull(order.deliveryInstructions),
     },
     seller: {
       storeName: storefront?.storeName?.trim() || artisan.name,
@@ -171,7 +182,7 @@ export function invoiceFromOrderDetail(
         unitPrice,
         lineTotal: order.agreedAmount,
         currency,
-        note: order.customRequestNote ?? undefined,
+        note: plainTextOrNull(order.customRequestNote) ?? undefined,
       },
     ],
     audience,
@@ -207,6 +218,8 @@ export function invoiceFromAdminDetail(detail: AdminOrderDetail): InvoiceData {
     buyer: {
       name: buyer?.name ?? "Customer",
       contact: order.buyerPhoneNumber ?? buyer?.email ?? null,
+      address: order.deliveryAddress ?? null,
+      deliveryInstructions: plainTextOrNull(order.deliveryInstructions),
     },
     seller: {
       storeName: artisan?.storeName?.trim() || artisan?.name || "Artisan Studio",
@@ -223,7 +236,7 @@ export function invoiceFromAdminDetail(detail: AdminOrderDetail): InvoiceData {
         unitPrice,
         lineTotal: order.agreedAmount,
         currency,
-        note: order.customRequestNote ?? undefined,
+        note: plainTextOrNull(order.customRequestNote) ?? undefined,
       },
     ],
     audience: "admin",
@@ -258,6 +271,7 @@ export function invoiceFromPlatformRecord(
       name: rec.buyerName,
       contact: rec.buyerPhone ?? null,
       address: rec.deliveryAddress ?? null,
+      deliveryInstructions: plainTextOrNull(rec.deliveryInstructions),
     },
     seller: {
       storeName: overrideBrand?.storeName?.trim() || rec.storeName || rec.artisanName,
@@ -274,7 +288,7 @@ export function invoiceFromPlatformRecord(
         unitPrice,
         lineTotal: rec.amount,
         currency: rec.currency,
-        note: rec.note,
+        note: plainTextOrNull(rec.note) ?? undefined,
       },
     ],
     audience,

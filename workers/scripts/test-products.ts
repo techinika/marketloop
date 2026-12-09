@@ -966,8 +966,95 @@ async function main(): Promise<void> {
     const mediaMissing = await app.request("/media/nope.jpg", {}, env);
     assert(mediaMissing.status === 404, `expected 404 for missing media, got ${mediaMissing.status}`);
 
+    // 13. Rich-text HTML validation, server sanitization, and telemetry correlation header.
+    assert(Boolean(mediaRes.headers.get("X-Request-Id")), "expected X-Request-Id correlation header");
+
+    const emptyHtmlProduct = await app.request(
+      "/products",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Empty Rich Desc",
+          description: "<p>   </p><br>",
+          category: "Pottery",
+          priceAmount: 15000,
+          priceCurrency: "RWF",
+          isNegotiable: false,
+          conditionNote: "new",
+          deliveryFee: 0,
+          deliveryFeePayer: "artisan",
+          images: [imageKey],
+          productType: "ready_to_ship",
+          quantityAvailable: 2,
+        }),
+      },
+      env,
+    );
+    assert(emptyHtmlProduct.status === 400, `expected 400 for empty rich HTML description, got ${emptyHtmlProduct.status}`);
+    const emptyHtmlBody = (await emptyHtmlProduct.json()) as { error?: string };
+    assert(
+      typeof emptyHtmlBody.error === "string" && emptyHtmlBody.error.toLowerCase().includes("description"),
+      `expected description error, got ${emptyHtmlBody.error}`,
+    );
+
+    const xssProductRes = await app.request(
+      "/products",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Sanitized Rich Vase",
+          description: '<p onclick="alert(1)">Hand-thrown <strong>clay</strong><script>evil()</script> <a href="javascript:alert(2)">bad</a> <a href="https://handi.studio">ok</a></p>',
+          category: "Pottery",
+          priceAmount: 20000,
+          priceCurrency: "RWF",
+          isNegotiable: false,
+          conditionNote: "new",
+          deliveryFee: 0,
+          deliveryFeePayer: "artisan",
+          images: [imageKey],
+          productType: "ready_to_ship",
+          quantityAvailable: 1,
+        }),
+      },
+      env,
+    );
+    assert(xssProductRes.status === 201, `expected 201 for sanitized product, got ${xssProductRes.status}`);
+    const xssProductBody = (await xssProductRes.json()) as { product: Product & { id: string } };
+    assert(!xssProductBody.product.description.includes("<script"), "script tag should be stripped");
+    assert(!xssProductBody.product.description.includes("onclick"), "inline event handler should be stripped");
+    assert(!xssProductBody.product.description.includes("javascript:"), "javascript URL should be stripped");
+    assert(xssProductBody.product.description.includes('href="https://handi.studio"'), "https URL should survive sanitization");
+
+    const richBio = `<p>${"<strong>handcrafted</strong> ".repeat(35)}story</p><script>bad()</script>`;
+    const richBioRes = await app.request(
+      "/artisans/me",
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ storeBio: richBio }),
+      },
+      env,
+    );
+    assert(richBioRes.status === 200, `expected 200 for rich storeBio >500 HTML chars, got ${richBioRes.status}`);
+    const richBioBody = (await richBioRes.json()) as { user: { storeBio: string | null } };
+    assert(richBioBody.user.storeBio !== null && !richBioBody.user.storeBio.includes("<script"), "storeBio should strip script tags");
+
+    const emptyRichBio = await app.request(
+      "/artisans/me",
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ storeBio: "<p></p>" }),
+      },
+      env,
+    );
+    const emptyRichBioBody = (await emptyRichBio.json()) as { user: { storeBio: string | null } };
+    assert(emptyRichBioBody.user.storeBio === null, "empty rich HTML storeBio should normalize to null");
+
     console.log(
-      "PRODUCT TESTS PASSED (auth on create/presign, validation, public feed + filters (type/tags/materials/region/search/price/sort), detail with artisan info, artisan-only patch, per-type PATCH rules, artisan storefront + featured list, removed hides, presign batch + limits, media serving)",
+      "PRODUCT TESTS PASSED (auth on create/presign, validation, public feed + filters (type/tags/materials/region/search/price/sort), detail with artisan info, artisan-only patch, per-type PATCH rules, artisan storefront + featured list, removed hides, presign batch + limits, media serving, rich HTML sanitization + telemetry header)",
     );
   } finally {
     jwksServer.close();

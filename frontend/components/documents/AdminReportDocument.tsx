@@ -248,7 +248,7 @@ export function AdminReportSheet({
                     {formatPrice(o.amount, o.currency)}
                   </td>
                   <td className="px-4 py-2.5 text-right capitalize text-[#57534E]">
-                    {o.escrowStatus.replace("_", " ")}
+                    {o.escrowStatus.replaceAll("_", " ")}
                   </td>
                 </tr>
               ))}

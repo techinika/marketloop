@@ -228,6 +228,7 @@ webhookRoutes.post("/paypack", async (c) => {
       // the order keeps waiting so the buyer can retry pay-final.
       await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
         finalPaymentReference: null,
+        finalPaymentRedirectUrl: null,
         updatedAt: now,
       });
       await createNotification(
@@ -376,6 +377,7 @@ webhookRoutes.all("/pesapal-ipn", async (c) => {
             // stays in escrow and the buyer can retry pay-final.
             await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
               finalPaymentReference: null,
+              finalPaymentRedirectUrl: null,
               updatedAt: now,
             });
             return respond({ orderMerchantReference: merchantReference });
@@ -451,6 +453,7 @@ webhookRoutes.all("/pesapal-ipn", async (c) => {
         if (isFinal) {
           await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
             finalPaymentReference: null,
+            finalPaymentRedirectUrl: null,
             updatedAt: now,
           });
           await createNotification(

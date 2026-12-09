@@ -8,8 +8,11 @@ import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { JsonLd } from "@/components/JsonLd";
 import { LocalStorefrontBanner, LocalStorefrontListings } from "@/components/LocalStorefrontClient";
 import { RatingBadge } from "@/components/ui/Rating";
+import { RichText } from "@/components/ui/RichText";
 import { HandiDivider } from "@/components/HandiPattern";
+import { stripHtml } from "@/lib/html";
 import { fetchArtisanProfile } from "@/lib/products";
+import { isInlineMedia, mediaUrl } from "@/lib/publicApi";
 import { absoluteUrl } from "@/lib/seo";
 import type { ArtisanProfile } from "@/types";
 
@@ -68,7 +71,7 @@ export async function generateMetadata({
     return { title: "Artisan Studio", robots: { index: false } };
   }
   const name = shopNameOf(profile);
-  const rawBio = profile.artisan.storeBio?.trim() ?? "";
+  const rawBio = stripHtml(profile.artisan.storeBio ?? "");
   const description =
     rawBio.length >= 120
       ? rawBio.slice(0, 160)
@@ -97,6 +100,8 @@ export default async function ArtisanPage({
   const name = shopNameOf(profile);
   const pageUrl = absoluteUrl(`/artisan/${uid}`);
 
+  const resolvedPhoto = artisan.photoUrl ? mediaUrl(artisan.photoUrl) : null;
+
   const schema: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "ProfilePage",
@@ -106,7 +111,7 @@ export default async function ArtisanPage({
       name: artisan.name,
       url: pageUrl,
       ...(artisan.storeName ? { alternateName: artisan.storeName } : {}),
-      ...(artisan.photoUrl ? { image: artisan.photoUrl } : {}),
+      ...(resolvedPhoto ? { image: resolvedPhoto } : {}),
       ...(artisan.storeRegion
         ? { homeLocation: { "@type": "Place", name: artisan.storeRegion } }
         : {}),
@@ -127,12 +132,13 @@ export default async function ArtisanPage({
             className="mb-6"
           />
           <div className="flex flex-col gap-6 sm:flex-row sm:items-center">
-            {artisan.photoUrl ? (
+            {resolvedPhoto ? (
               <Image
-                src={artisan.photoUrl}
+                src={resolvedPhoto}
                 alt={name}
                 width={96}
                 height={96}
+                unoptimized={isInlineMedia(resolvedPhoto)}
                 className="size-24 shrink-0 rounded-full border border-border object-cover"
               />
             ) : (
@@ -162,9 +168,10 @@ export default async function ArtisanPage({
               <LocalStorefrontBanner uid={uid} />
 
               {uid !== "local-studio" && artisan.storeBio && (
-                <p className="mt-4 max-w-2xl text-base leading-7 text-secondary">
-                  {artisan.storeBio}
-                </p>
+                <RichText
+                  html={artisan.storeBio}
+                  className="mt-4 max-w-2xl text-base leading-7 text-secondary"
+                />
               )}
 
               {uid !== "local-studio" && artisan.specialties.length > 0 && (

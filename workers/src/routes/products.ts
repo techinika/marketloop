@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 
 import { RESERVATION_HOLD_MS, refreshExpiredReservation } from "../lib/bids";
-import { cacheGet, cachePut } from "../lib/cache";
+import { cacheDelete, cacheGet, cachePut } from "../lib/cache";
 import { firestoreFromEnv, type QueryFilter } from "../lib/firestore";
 import { httpError } from "../lib/http";
 import { titleKeywords } from "../lib/title-keywords";
@@ -11,6 +11,8 @@ import {
   asOneOf,
   asString,
   BadRequestError,
+  sanitizeRichHtml,
+  stripHtmlTags,
 } from "../lib/validation";
 import { authMiddleware } from "../middleware/auth";
 import {
@@ -54,6 +56,15 @@ const MAX_ORDER_QUANTITY = 20;
 
 function asCategory(value: unknown): string {
   return asOneOf(value, "category", CATEGORIES as readonly string[]);
+}
+
+function asRichDescription(value: unknown): string {
+  const raw = asString(value, "description", MAX_DESCRIPTION);
+  const cleaned = sanitizeRichHtml(raw);
+  if (stripHtmlTags(cleaned).length < 1) {
+    throw new BadRequestError("description cannot be empty");
+  }
+  return cleaned;
 }
 
 function asCurrency(value: unknown): Currency {
@@ -212,7 +223,10 @@ function asCustomizationOptions(value: unknown): CustomizationOption[] {
       "choice",
       "image_upload",
     ] as const);
-    const label = asString(opt.label, `customizationOptions[${index}].label`, MAX_OPTION_LABEL);
+    const label = asString(opt.label, `customizationOptions[${index}].label`, MAX_OPTION_LABEL).trim();
+    if (label.length < 1) {
+      throw new BadRequestError(`customizationOptions[${index}].label must be 1-${MAX_OPTION_LABEL} characters`);
+    }
     const required = asBoolean(opt.required, `customizationOptions[${index}].required`, false);
     const priceAdjustment =
       opt.priceAdjustment === undefined
@@ -226,9 +240,15 @@ function asCustomizationOptions(value: unknown): CustomizationOption[] {
           `customizationOptions[${index}].choices must list 1-${MAX_CHOICES} options for type "choice"`,
         );
       }
-      choices = opt.choices.map((choice, ci) =>
-        asString(choice, `customizationOptions[${index}].choices[${ci}]`, MAX_CHOICE),
-      );
+      choices = opt.choices.map((choice, ci) => {
+        const cleaned = asString(choice, `customizationOptions[${index}].choices[${ci}]`, MAX_CHOICE).trim();
+        if (cleaned.length < 1) {
+          throw new BadRequestError(
+            `customizationOptions[${index}].choices[${ci}] must be 1-${MAX_CHOICE} characters`,
+          );
+        }
+        return cleaned;
+      });
     }
     return { id, type, label, required, priceAdjustment, ...(choices ? { choices } : {}) };
   });
@@ -246,7 +266,10 @@ productRoutes.post("/", authMiddleware, async (c) => {
 
   try {
     const now = new Date().toISOString();
-    const title = asString(body.title, "title", MAX_TITLE);
+    const title = asString(body.title, "title", MAX_TITLE).trim();
+    if (title.length < 1) {
+      throw new BadRequestError(`title must be a string of 1-${MAX_TITLE} characters`);
+    }
     const productType = asProductType(body.productType);
     const isBiddingEnabled = asBoolean(body.isBiddingEnabled, "isBiddingEnabled", false);
     if (productType === "ready_to_ship" && isBiddingEnabled) {
@@ -255,14 +278,14 @@ productRoutes.post("/", authMiddleware, async (c) => {
     const base = {
       artisanId: user.uid,
       title,
-      description: asString(body.description, "description", MAX_DESCRIPTION),
+      description: asRichDescription(body.description),
       category: asCategory(body.category),
       titleKeywords: titleKeywords(title),
       priceAmount: asNumber(body.priceAmount, "priceAmount", 0.01, MAX_PRICE),
       priceCurrency: asCurrency(body.priceCurrency),
       isNegotiable: asBoolean(body.isNegotiable, "isNegotiable", false),
       isBiddingEnabled,
-      conditionNote: asString(body.conditionNote, "conditionNote", MAX_CONDITION_NOTE, 0),
+      conditionNote: asString(body.conditionNote, "conditionNote", MAX_CONDITION_NOTE, 0).trim(),
       images: asImages(body.images),
       videoUrl: asMediaKey(body.videoUrl ?? null),
       deliveryFee: asNumber(body.deliveryFee, "deliveryFee", 0, MAX_PRICE),
@@ -288,7 +311,7 @@ productRoutes.post("/", authMiddleware, async (c) => {
         manuallyPaused: false,
         quantityAvailable: asQuantityAvailable(body.quantityAvailable),
         productionTimeDays: 0,
-        isCustomizable: asBoolean(body.isCustomizable, "isCustomizable", false),
+        isCustomizable: false,
         customizationOptions: [],
         allowsReferenceUpload: false,
       };
@@ -528,6 +551,7 @@ productRoutes.post("/:id/reserve", authMiddleware, async (c) => {
     reservedCurrency: product.priceCurrency,
     updatedAt: new Date().toISOString(),
   });
+  await cacheDelete(`${new URL(c.req.url).origin}/products/${id}`);
 
   return c.json({
     product: updated,
@@ -569,11 +593,15 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
     }
     const isRts = existing.productType === "ready_to_ship";
     if (body.title !== undefined) {
-      updates.title = asString(body.title, "title", MAX_TITLE);
-      updates.titleKeywords = titleKeywords(updates.title);
+      const trimmedTitle = asString(body.title, "title", MAX_TITLE).trim();
+      if (trimmedTitle.length < 1) {
+        throw new BadRequestError(`title must be a string of 1-${MAX_TITLE} characters`);
+      }
+      updates.title = trimmedTitle;
+      updates.titleKeywords = titleKeywords(trimmedTitle);
     }
     if (body.description !== undefined) {
-      updates.description = asString(body.description, "description", MAX_DESCRIPTION);
+      updates.description = asRichDescription(body.description);
     }
     if (body.category !== undefined) updates.category = asCategory(body.category);
     if (body.priceAmount !== undefined) {
@@ -584,10 +612,14 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
       updates.isNegotiable = asBoolean(body.isNegotiable, "isNegotiable");
     }
     if (body.isBiddingEnabled !== undefined) {
-      updates.isBiddingEnabled = asBoolean(body.isBiddingEnabled, "isBiddingEnabled");
+      const nextBidding = asBoolean(body.isBiddingEnabled, "isBiddingEnabled");
+      if (isRts && nextBidding) {
+        throw new BadRequestError("Ready-to-ship items cannot be listed for bidding");
+      }
+      updates.isBiddingEnabled = nextBidding;
     }
     if (body.conditionNote !== undefined) {
-      updates.conditionNote = asString(body.conditionNote, "conditionNote", MAX_CONDITION_NOTE, 0);
+      updates.conditionNote = asString(body.conditionNote, "conditionNote", MAX_CONDITION_NOTE, 0).trim();
     }
     if (body.images !== undefined) updates.images = asImages(body.images);
     if (body.videoUrl !== undefined) updates.videoUrl = asMediaKey(body.videoUrl);
@@ -601,7 +633,11 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
     if (body.materials !== undefined) updates.materials = asMaterials(body.materials);
     if (body.region !== undefined) updates.region = asRegion(body.region);
     if (body.isCustomizable !== undefined) {
-      updates.isCustomizable = asBoolean(body.isCustomizable, "isCustomizable");
+      const nextCustomizable = asBoolean(body.isCustomizable, "isCustomizable");
+      if (isRts && nextCustomizable) {
+        throw new BadRequestError("Customization options are only available on made-to-order pieces");
+      }
+      updates.isCustomizable = nextCustomizable;
     }
 
     if (isRts) {
@@ -689,5 +725,6 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
   }
 
   const updated = await db.updateDoc<Product>(`${collections.products}/${id}`, updates);
+  await cacheDelete(c.req.url);
   return c.json({ product: updated });
 });
