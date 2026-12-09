@@ -154,7 +154,9 @@ export function ProductDetail({
   }
 
   const { product, artisan } = data;
-  const image = product.images[selectedImage];
+  const images = Array.isArray(product.images) ? product.images : [];
+  const image = images[selectedImage];
+  const artisanName = artisan?.name?.trim() || "Artisan";
   const isOwn = user !== null && product.artisanId === user.uid;
   const isRts = product.productType === "ready_to_ship";
   const maxStock =
@@ -231,9 +233,9 @@ export function ProductDetail({
               </div>
             )}
           </div>
-          {product.images.length > 1 && (
+          {images.length > 1 && (
             <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
-              {product.images.map((key, index) => {
+              {images.map((key, index) => {
                 const thumbSrc = mediaUrl(key);
                 return (
                   <button
@@ -481,7 +483,7 @@ export function ProductDetail({
             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
               About this craft
             </h2>
-            <RichText html={product.description} className="mt-2.5 text-sm leading-6 text-secondary" />
+            <RichText html={product.description ?? ""} className="mt-2.5 text-sm leading-6 text-secondary" />
             {(product.materials?.length || product.conditionNote) && (
               <dl className="mt-4 space-y-1.5 text-xs text-muted">
                 {product.materials && product.materials.length > 0 && (
@@ -508,7 +510,7 @@ export function ProductDetail({
             {artisan.photoUrl ? (
               <Image
                 src={mediaUrl(artisan.photoUrl)}
-                alt={artisan.name}
+                alt={artisanName}
                 width={44}
                 height={44}
                 unoptimized={isInlineMedia(mediaUrl(artisan.photoUrl))}
@@ -516,11 +518,11 @@ export function ProductDetail({
               />
             ) : (
               <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent-strong">
-                {artisan.name.slice(0, 1).toUpperCase()}
+                {artisanName.slice(0, 1).toUpperCase()}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-foreground">{artisan.name}</p>
+              <p className="truncate text-sm font-medium text-foreground">{artisanName}</p>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                 <RatingBadge avgRating={artisan.avgRating} ratingCount={artisan.ratingCount} />
                 {artisan.verificationStatus === "verified" && (

@@ -20,11 +20,13 @@ export const revalidate = 120;
 
 function shopNameOf(profile: ArtisanProfile): string {
   const { artisan } = profile;
-  return artisan.storeName?.trim() || artisan.name;
+  return artisan.storeName?.trim() || artisan.name?.trim() || "Artisan Studio";
 }
 
 function initials(name: string): string {
-  return name
+  const cleaned = name.trim();
+  if (!cleaned) return "A";
+  return cleaned
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
@@ -65,26 +67,30 @@ export async function generateMetadata({
 }: {
   params: Promise<{ uid: string }>;
 }): Promise<Metadata> {
-  const { uid } = await params;
-  const profile = await loadStorefront(uid);
-  if (!profile) {
+  try {
+    const { uid } = await params;
+    const profile = await loadStorefront(uid);
+    if (!profile) {
+      return { title: "Artisan Studio", robots: { index: false } };
+    }
+    const name = shopNameOf(profile);
+    const rawBio = stripHtml(profile.artisan.storeBio ?? "");
+    const description =
+      rawBio.length >= 120
+        ? rawBio.slice(0, 160)
+        : `${rawBio}${rawBio ? " " : ""}Shop handmade African craft directly from ${name} on Handi with escrow protection.`.slice(
+            0,
+            160,
+          );
+    return {
+      title: name,
+      description,
+      alternates: { canonical: `/artisan/${uid}` },
+      openGraph: { title: name, description, url: `/artisan/${uid}`, type: "profile" },
+    };
+  } catch {
     return { title: "Artisan Studio", robots: { index: false } };
   }
-  const name = shopNameOf(profile);
-  const rawBio = stripHtml(profile.artisan.storeBio ?? "");
-  const description =
-    rawBio.length >= 120
-      ? rawBio.slice(0, 160)
-      : `${rawBio}${rawBio ? " " : ""}Shop handmade African craft directly from ${name} on Handi with escrow protection.`.slice(
-          0,
-          160,
-        );
-  return {
-    title: name,
-    description,
-    alternates: { canonical: `/artisan/${uid}` },
-    openGraph: { title: name, description, url: `/artisan/${uid}`, type: "profile" },
-  };
 }
 
 export default async function ArtisanPage({
@@ -96,7 +102,9 @@ export default async function ArtisanPage({
   const profile = await loadStorefront(uid);
   if (!profile) notFound();
 
-  const { artisan, products } = profile;
+  const { artisan } = profile;
+  const products = Array.isArray(profile.products) ? profile.products : [];
+  const specialties = Array.isArray(artisan.specialties) ? artisan.specialties : [];
   const name = shopNameOf(profile);
   const pageUrl = absoluteUrl(`/artisan/${uid}`);
 
@@ -174,9 +182,9 @@ export default async function ArtisanPage({
                 />
               )}
 
-              {uid !== "local-studio" && artisan.specialties.length > 0 && (
+              {uid !== "local-studio" && specialties.length > 0 && (
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {artisan.specialties.map((specialty) => (
+                  {specialties.map((specialty) => (
                     <Link
                       key={specialty}
                       href={`/explore?category=${encodeURIComponent(specialty)}`}

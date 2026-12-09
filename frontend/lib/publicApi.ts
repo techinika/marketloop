@@ -82,7 +82,18 @@ export function mediaUrl(key: string): string {
 
 /** True when a resolved image URL is a local inline URI or external URL outside configured domains. */
 export function isInlineMedia(src: string): boolean {
-  return src.startsWith("data:") || src.startsWith("blob:");
+  if (!src) return true;
+  if (src.startsWith("data:") || src.startsWith("blob:")) return true;
+  if (src.startsWith("/")) return false;
+  try {
+    const parsed = new URL(src);
+    if (parsed.origin === apiBaseUrl) return false;
+    if (parsed.hostname === "localhost" || parsed.hostname.endsWith(".workers.dev")) return false;
+    if (parsed.hostname.endsWith(".googleusercontent.com")) return false;
+    return true;
+  } catch {
+    return true;
+  }
 }
 
 /** Formats a price per currency, e.g. "RWF 45,000" or "$120". Unknown or

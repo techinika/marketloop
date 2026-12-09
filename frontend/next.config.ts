@@ -22,8 +22,9 @@ for (const host of mediaHosts) {
     { protocol: "https", hostname: host, port, pathname: "/media/**" },
   );
 }
-// Firebase Auth avatar URLs & verified external craft photography.
+// Workers media hostnames & Firebase Auth avatar URLs.
 remotePatterns.push(
+  { protocol: "https", hostname: "**.workers.dev", pathname: "/media/**" },
   { protocol: "https", hostname: "**.googleusercontent.com" },
   { protocol: "http", hostname: "**.googleusercontent.com" },
 );

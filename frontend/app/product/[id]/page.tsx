@@ -40,7 +40,11 @@ const getProductCached = cache(async (id: string): Promise<CachedResult> => {
 /** JSON-LD Product schema for search-result rich snippets. */
 function productSchema(data: ProductDetailData): Record<string, unknown> {
   const { product, artisan } = data;
-  const priceCurrency = product.priceCurrency;
+  const priceCurrency = product.priceCurrency || "RWF";
+  const priceAmount = typeof product.priceAmount === "number" ? product.priceAmount : 0;
+  const title = product.title || "Handcrafted piece";
+  const category = product.category || "Other Handmade";
+  const artisanName = artisan?.name || "Handi Artisan";
   const soldOut =
     product.status !== "active" ||
     (product.productType === "ready_to_ship" && (product.quantityAvailable ?? 0) <= 0);
@@ -49,22 +53,22 @@ function productSchema(data: ProductDetailData): Record<string, unknown> {
   return {
     "@context": "https://schema.org",
     "@type": "Product",
-    name: product.title,
-    description: stripHtml(product.description).slice(0, 500),
-    image: (product.images ?? []).map((key) => {
+    name: title,
+    description: stripHtml(product.description ?? "").slice(0, 500),
+    image: (Array.isArray(product.images) ? product.images : []).map((key) => {
       const url = mediaUrl(key);
       return url.startsWith("/") ? absoluteUrl(url) : url;
     }),
-    category: product.category,
+    category,
     sku: product.id,
     url: productUrl,
     itemCondition: "https://schema.org/NewCondition",
     brand: {
       "@type": "Brand",
-      name: artisan.name,
+      name: artisanName,
     },
     ...(product.materials?.length ? { material: product.materials.join(", ") } : {}),
-    ...(artisan.avgRating && artisan.ratingCount > 0
+    ...(artisan?.avgRating && (artisan.ratingCount ?? 0) > 0
       ? {
           aggregateRating: {
             "@type": "AggregateRating",
@@ -75,7 +79,7 @@ function productSchema(data: ProductDetailData): Record<string, unknown> {
       : {}),
     offers: {
       "@type": "Offer",
-      price: product.priceAmount,
+      price: priceAmount,
       priceCurrency,
       availability: soldOut
         ? "https://schema.org/OutOfStock"
@@ -83,7 +87,7 @@ function productSchema(data: ProductDetailData): Record<string, unknown> {
       url: productUrl,
       seller: {
         "@type": "Person",
-        name: artisan.name,
+        name: artisanName,
       },
     },
   };
@@ -101,18 +105,22 @@ export async function generateMetadata({
       return { title: "Handi", robots: { index: false, follow: false } };
     }
     const { product } = detail;
+    const rawTitle = product.title || "Handcrafted piece";
+    const category = product.category || "Handcrafted";
+    const priceAmount = typeof product.priceAmount === "number" ? product.priceAmount : 0;
     const shortTitle =
-      product.title.length > 38 ? `${product.title.slice(0, 35).trim()}…` : product.title;
-    const title = `${shortTitle} (${formatPrice(product.priceAmount, product.priceCurrency)})`;
-    const rawDesc = stripHtml(product.description).trim();
+      rawTitle.length > 38 ? `${rawTitle.slice(0, 35).trim()}…` : rawTitle;
+    const title = `${shortTitle} (${formatPrice(priceAmount, product.priceCurrency)})`;
+    const rawDesc = stripHtml(product.description ?? "").trim();
     const description =
       rawDesc.length >= 120
         ? rawDesc.slice(0, 160)
-        : `${rawDesc}${rawDesc ? " " : ""}Handmade ${product.category.toLowerCase()} with escrow-protected delivery on Handi.`.slice(
+        : `${rawDesc}${rawDesc ? " " : ""}Handmade ${category.toLowerCase()} with escrow-protected delivery on Handi.`.slice(
             0,
             160,
           );
-    const image = product.images[0] ? mediaUrl(product.images[0]) : "/opengraph-image";
+    const firstImage = Array.isArray(product.images) ? product.images[0] : undefined;
+    const image = firstImage ? mediaUrl(firstImage) : "/opengraph-image";
     return {
       title,
       description,
@@ -182,10 +190,10 @@ export default async function ProductPage({
               { name: "Home", path: "/" },
               { name: "Discover", path: "/explore" },
               {
-                name: initial.productDetail.product.category,
-                path: `/c/${categoryToSlug(initial.productDetail.product.category)}`,
+                name: initial.productDetail.product.category || "Other Handmade",
+                path: `/c/${categoryToSlug(initial.productDetail.product.category || "Other Handmade")}`,
               },
-              { name: initial.productDetail.product.title, path: `/product/${id}` },
+              { name: initial.productDetail.product.title || "Craft", path: `/product/${id}` },
             ]}
           />
         </div>
