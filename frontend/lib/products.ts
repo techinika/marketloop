@@ -172,7 +172,7 @@ export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed>
       products: [...localFeed.products.filter((p) => !seen.has(p.id)), ...apiFeed.products],
     };
   } catch (err) {
-    if (err instanceof ApiError) throw err;
+    if (err instanceof ApiError && err.status < 500) throw err;
     return filterLocalFeed(filters);
   }
 }

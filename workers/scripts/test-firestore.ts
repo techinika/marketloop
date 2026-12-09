@@ -40,6 +40,8 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+let simulateMissingIndex = false;
+
 const fakeFetch: typeof fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
   const url = new URL(String(input));
   const segments = url.pathname.split("/").filter(Boolean);
@@ -50,6 +52,20 @@ const fakeFetch: typeof fetch = (async (input: Parameters<typeof fetch>[0], init
 
   if (method === "POST" && rest.endsWith(":runQuery")) {
     const q = body?.structuredQuery;
+    if (simulateMissingIndex && q?.where && q?.orderBy?.length) {
+      return jsonResponse(
+        [
+          {
+            error: {
+              code: 400,
+              message: "The query requires an index.",
+              status: "FAILED_PRECONDITION",
+            },
+          },
+        ],
+        400,
+      );
+    }
     const collectionId = q?.from?.[0]?.collectionId ?? rest.slice(0, -":runQuery".length);
     const filters: Array<{ fieldPath: string; value: FirestoreField }> = [];
     if (q?.where) {
@@ -403,8 +419,35 @@ async function main(): Promise<void> {
   const afterBlow = await db.getDoc<User>(`${collections.users}/seed-user-001`);
   assert(afterBlow?.walletBalance === 200, "conflicted commit must not clobber the winner");
 
+  // ---- missing composite index fallback ------------------------------------
+
+  simulateMissingIndex = true;
+  try {
+    const fallbackSorted = await db.queryCollection<Product>(collections.products, {
+      filters: [
+        { field: "status", op: "==", value: "active" },
+        { field: "priceAmount", op: "<=", value: 250000 },
+      ],
+      orderBy: { field: "createdAt", direction: "DESCENDING" },
+      offset: 0,
+      limit: 1,
+    });
+    assert(fallbackSorted.length === 1, `missing-index fallback expected 1 doc, got ${fallbackSorted.length}`);
+    assert(fallbackSorted[0]?.id === "seed-product-002", "missing-index fallback should still sort newest first");
+
+    const fallbackPage2 = await db.queryCollection<Product>(collections.products, {
+      filters: [{ field: "status", op: "==", value: "active" }],
+      orderBy: { field: "createdAt", direction: "DESCENDING" },
+      offset: 1,
+      limit: 1,
+    });
+    assert(fallbackPage2.length === 1 && fallbackPage2[0]?.id === "seed-product-001", "missing-index fallback pagination mismatch");
+  } finally {
+    simulateMissingIndex = false;
+  }
+
   console.log(
-    "FIRESTORE TESTS PASSED (createDoc, getDoc, updateDoc, queryCollection, offset pagination, getManyDocs, getDocWithTime, updateDocIf CAS, incrementField, commitWithCreate)",
+    "FIRESTORE TESTS PASSED (createDoc, getDoc, updateDoc, queryCollection, offset pagination, missing-index fallback, getManyDocs, getDocWithTime, updateDocIf CAS, incrementField, commitWithCreate)",
   );
 }
 

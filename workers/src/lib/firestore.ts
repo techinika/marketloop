@@ -144,6 +144,55 @@ function buildStructuredQuery(collectionId: string, opts: QueryOptions) {
   return query;
 }
 
+function isMissingIndexError(err: unknown): boolean {
+  if (!(err instanceof FirestoreError) || err.status !== 400) return false;
+  const lower = err.body.toLowerCase();
+  return lower.includes("failed_precondition") || lower.includes("requires an index");
+}
+
+function compareFieldValues(a: unknown, b: unknown): number {
+  if (a === b) return 0;
+  if (a === undefined || a === null) return -1;
+  if (b === undefined || b === null) return 1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "boolean" && typeof b === "boolean") {
+    return (a ? 1 : 0) - (b ? 1 : 0);
+  }
+  const sa = String(a);
+  const sb = String(b);
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+function matchesFilter(doc: Record<string, unknown>, filter: QueryFilter): boolean {
+  const val = doc[filter.field];
+  switch (filter.op) {
+    case "==":
+      return val === filter.value;
+    case "!=":
+      return val !== filter.value;
+    case "<":
+      return val !== undefined && val !== null && compareFieldValues(val, filter.value) < 0;
+    case "<=":
+      return val !== undefined && val !== null && compareFieldValues(val, filter.value) <= 0;
+    case ">":
+      return val !== undefined && val !== null && compareFieldValues(val, filter.value) > 0;
+    case ">=":
+      return val !== undefined && val !== null && compareFieldValues(val, filter.value) >= 0;
+    case "array-contains":
+      return Array.isArray(val) && val.includes(filter.value);
+    case "array-contains-any":
+      return (
+        Array.isArray(val) &&
+        Array.isArray(filter.value) &&
+        filter.value.some((item) => val.includes(item))
+      );
+    case "in":
+      return Array.isArray(filter.value) && filter.value.includes(val);
+    default:
+      return false;
+  }
+}
+
 function normalizePrivateKey(key: string): string {
   return key.replace(/\\n/g, "\n");
 }
@@ -353,19 +402,70 @@ export class FirestoreClient {
     const segments = collectionPath.split("/");
     const collectionId = segments[segments.length - 1] ?? collectionPath;
     const parentPath = segments.slice(0, -1).join("/");
-    const structuredQuery = buildStructuredQuery(collectionId, opts);
     const queryPath = parentPath ? `/${parentPath}:runQuery` : ":runQuery";
-    const results = (await this.requestJson(queryPath, {
-      method: "POST",
-      body: JSON.stringify({ structuredQuery }),
-    })) as Array<{ document?: FirestoreDocument }> | null;
-    if (!results) return [];
-    return results
-      .filter((r) => r.document)
-      .map((r) => ({
-        id: docId(r.document!.name),
-        ...(decodeDocument(r.document!) as T),
-      }));
+    const structuredQuery = buildStructuredQuery(collectionId, opts);
+
+    try {
+      const results = (await this.requestJson(queryPath, {
+        method: "POST",
+        body: JSON.stringify({ structuredQuery }),
+      })) as Array<{ document?: FirestoreDocument }> | null;
+      if (!results) return [];
+      return results
+        .filter((r) => r.document)
+        .map((r) => ({
+          id: docId(r.document!.name),
+          ...(decodeDocument(r.document!) as T),
+        }));
+    } catch (err) {
+      if (!isMissingIndexError(err)) throw err;
+
+      // Firestore returns 400 FAILED_PRECONDITION when a composite index for
+      // (filters + orderBy) has not been created yet. Fall back to a single
+      // equality filter (no composite index needed) and apply remaining
+      // filters, sorting, offset, and limit in memory.
+      console.warn(
+        `Firestore missing composite index for ${collectionPath}; falling back to single-field query.`,
+      );
+      const firstEq = (opts.filters ?? []).find((f) => f.op === "==");
+      const fallbackQuery = buildStructuredQuery(collectionId, {
+        filters: firstEq ? [firstEq] : undefined,
+        limit: firstEq ? 500 : 250,
+      });
+      const fallbackResults = (await this.requestJson(queryPath, {
+        method: "POST",
+        body: JSON.stringify({ structuredQuery: fallbackQuery }),
+      })) as Array<{ document?: FirestoreDocument }> | null;
+      if (!fallbackResults) return [];
+
+      let docs = fallbackResults
+        .filter((r) => r.document)
+        .map((r) => ({
+          id: docId(r.document!.name),
+          ...(decodeDocument(r.document!) as T),
+        }));
+
+      const filters = opts.filters ?? [];
+      if (filters.length > 0) {
+        docs = docs.filter((doc) =>
+          filters.every((f) => matchesFilter(doc as Record<string, unknown>, f)),
+        );
+      }
+
+      if (opts.orderBy) {
+        const { field, direction } = opts.orderBy;
+        const factor = direction === "DESCENDING" ? -1 : 1;
+        docs.sort((a, b) => {
+          const va = (a as Record<string, unknown>)[field];
+          const vb = (b as Record<string, unknown>)[field];
+          return compareFieldValues(va, vb) * factor;
+        });
+      }
+
+      const start = opts.offset ?? 0;
+      const end = opts.limit ? start + opts.limit : undefined;
+      return docs.slice(start, end);
+    }
   }
 
   /**

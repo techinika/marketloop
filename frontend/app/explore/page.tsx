@@ -55,6 +55,7 @@ export default async function ExplorePage({
       priceMin: toNumberSafe(filters.priceMin),
       priceMax: toNumberSafe(filters.priceMax),
       sortBy: filters.sortBy,
+      productType: filters.productType || undefined,
       page: 1,
     });
   } catch {

@@ -22,6 +22,11 @@ const app = new Hono<AppEnv>();
 
 app.use("*", cors());
 
+app.onError((err, c) => {
+  console.error("Unhandled worker error:", err);
+  return c.json({ error: "Internal server error" }, 500);
+});
+
 app.get("/health", (c) => {
   // Bindings + secrets are validated here (cheap, cold-path) so a
   // misconfigured deployment reports itself instead of failing on the first

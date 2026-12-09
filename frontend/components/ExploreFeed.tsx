@@ -51,7 +51,9 @@ export function ExploreFeed({
   const [filters, setFilters] = useState<ExploreFilters>(() =>
     filtersFromParams(searchParams),
   );
-  const hydrated = useRef(false);
+  const skippedInitialRef = useRef<string | null>(
+    initialData && initialFilters ? JSON.stringify(initialFilters) : null,
+  );
 
   const [products, setProducts] = useState<Product[]>(initialData?.products ?? []);
   const [page, setPage] = useState(initialData?.page ?? 1);
@@ -83,17 +85,13 @@ export function ExploreFeed({
 
   useEffect(() => {
     let cancelled = false;
+    const key = JSON.stringify(filters);
+    if (skippedInitialRef.current === key && initialData) {
+      return;
+    }
+    skippedInitialRef.current = null;
+
     const run = async () => {
-      if (
-        !hydrated.current &&
-        initialData &&
-        initialFilters &&
-        filtersEqual(filters, initialFilters)
-      ) {
-        hydrated.current = true;
-        return;
-      }
-      hydrated.current = true;
       setLoading(true);
       setError(null);
       try {
@@ -123,7 +121,7 @@ export function ExploreFeed({
     return () => {
       cancelled = true;
     };
-  }, [filters, initialData, initialFilters]);
+  }, [filters, initialData]);
 
   const handleLoadMore = async () => {
     if (loadingMore) return;
