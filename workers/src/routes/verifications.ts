@@ -5,6 +5,7 @@ import { httpError } from "../lib/http";
 import { presignUrl } from "../lib/r2-presign";
 import { sendSms } from "../lib/sms";
 import { authMiddleware } from "../middleware/auth";
+import { rateLimit } from "../middleware/rate-limit";
 import { collections, type IdDocumentType, type User } from "../models";
 import type { AppEnv } from "../types";
 
@@ -88,7 +89,11 @@ function asImageUpload(value: unknown): { contentType: string; ext: string; size
  * Sends a 6-digit OTP by SMS to the given phone number. Rate-limited to one
  * message per 60s per user; the code lives in KV for 10 minutes.
  */
-verificationRoutes.post("/phone/request", authMiddleware, async (c) => {
+verificationRoutes.post(
+  "/phone/request",
+  rateLimit({ bucket: "phone-otp", limit: 15, windowSeconds: 900 }),
+  authMiddleware,
+  async (c) => {
   const user = c.get("user");
   const kv = c.env.OTP_KV;
 
@@ -189,7 +194,11 @@ verificationRoutes.post("/phone/confirm", authMiddleware, async (c) => {
  * Presigned PUT for an ID-document image, stored under `id-documents/{uid}/`
  * (not served by the public /media route — admin review uses signed URLs).
  */
-verificationRoutes.post("/id/presign", authMiddleware, async (c) => {
+verificationRoutes.post(
+  "/id/presign",
+  rateLimit({ bucket: "id-presign", limit: 20, windowSeconds: 300 }),
+  authMiddleware,
+  async (c) => {
   const user = c.get("user");
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME } = c.env;
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET_NAME) {

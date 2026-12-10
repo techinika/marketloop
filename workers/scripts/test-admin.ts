@@ -192,17 +192,30 @@ function firestoreMock(input: Parameters<typeof fetch>[0], init?: RequestInit): 
         | {
             name?: string;
             fields?: Record<string, FirestoreField>;
-            currentDocument?: { updateTime?: string };
           }
         | undefined;
+      const updateMask = write.updateMask as { fieldPaths?: string[] } | undefined;
+      const currentDocument = write.currentDocument as { updateTime?: string } | undefined;
       if (update) {
         const path = (update.name ?? "").split("/documents/")[1] ?? "";
         const doc = store.get(path);
         if (!doc) return jsonResponse({ error: { code: 404, message: "Document not found.", status: "NOT_FOUND" } }, 404);
-        if (update.currentDocument?.updateTime && doc.updateTime !== update.currentDocument.updateTime) {
+        if (currentDocument?.updateTime && doc.updateTime !== currentDocument.updateTime) {
           return jsonResponse({ error: { code: 409, message: "conflict", status: "ABORTED" } }, 409);
         }
-        doc.fields = { ...doc.fields, ...(update.fields ?? {}) };
+        if (updateMask?.fieldPaths) {
+          const nextFields = { ...doc.fields };
+          for (const fp of updateMask.fieldPaths) {
+            if (update.fields && fp in update.fields) {
+              nextFields[fp] = update.fields[fp]!;
+            } else {
+              delete nextFields[fp];
+            }
+          }
+          doc.fields = nextFields;
+        } else {
+          doc.fields = { ...(update.fields ?? {}) };
+        }
         doc.updateTime = nextTime();
         applied.push({ updateTime: doc.updateTime });
         continue;

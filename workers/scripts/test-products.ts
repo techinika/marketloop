@@ -232,6 +232,11 @@ const fakeImages: R2Bucket = {
       },
     } as unknown as R2Object;
   },
+  delete: async (keys: string | string[]) => {
+    for (const k of Array.isArray(keys) ? keys : [keys]) {
+      mediaStore.delete(k);
+    }
+  },
 } as unknown as R2Bucket;
 
 // In-memory KV for phone-verification OTP codes.
@@ -965,7 +970,7 @@ async function main(): Promise<void> {
     assert(mediaRes.headers.get("Content-Type") === "image/jpeg", "media content-type mismatch");
     assert(mediaRes.headers.get("Cache-Control")?.includes("immutable"), "media should be cached as immutable");
 
-    const mediaMissing = await app.request("/media/nope.jpg", {}, env);
+    const mediaMissing = await app.request("/media/uploads/nope.jpg", {}, env);
     assert(mediaMissing.status === 404, `expected 404 for missing media, got ${mediaMissing.status}`);
 
     // 13. Rich-text HTML validation, server sanitization, and telemetry correlation header.
@@ -1113,8 +1118,46 @@ async function main(): Promise<void> {
     const newSkuBody = (await newSkuSearch.json()) as { products: Array<Product & { id: string }> };
     assert(newSkuBody.products.length === 1 && newSkuBody.products[0]!.sku === "HND-POT-9902", "updated SKU search mismatch");
 
+    // 15. Exact ?sku= query + R2 media prefix security + CORS allowlist + R2 orphan cleanup.
+    const exactSkuRes = await app.request("/products?sku=HND-POT-9902", {}, env);
+    assert(exactSkuRes.status === 200, `exact ?sku= query failed: ${exactSkuRes.status}`);
+    const exactSkuBody = (await exactSkuRes.json()) as { products: Array<Product & { id: string }> };
+    assert(exactSkuBody.products.length === 1 && exactSkuBody.products[0]!.id === skuItem.id, "exact ?sku= mismatch");
+
+    mediaStore.set("id-documents/artisan-1/secret-id.jpg", "image/jpeg");
+    const privateIdAccess = await app.request("/media/id-documents/artisan-1/secret-id.jpg", {}, env);
+    assert(privateIdAccess.status === 403, `private id-documents media access must return 403, got ${privateIdAccess.status}`);
+    const traversalMedia = await app.request("/media/uploads/..%2Fid-documents/secret.jpg", {}, env);
+    assert(traversalMedia.status === 403, `path traversal media access must return 403, got ${traversalMedia.status}`);
+
+    const goodCors = await app.request("/products", { headers: { Origin: "https://handi.studio" } }, env);
+    assert(goodCors.headers.get("Access-Control-Allow-Origin") === "https://handi.studio", "allowed origin should receive CORS header");
+    const badCors = await app.request("/products", { headers: { Origin: "https://evil.example" } }, env);
+    assert(badCors.headers.get("Access-Control-Allow-Origin") === null, "untrusted origin must not receive CORS header");
+
+    const oldImgKey = "uploads/artisan-1/old-photo.jpg";
+    const newImgKey = "uploads/artisan-1/new-photo.jpg";
+    mediaStore.set(oldImgKey, "image/jpeg");
+    mediaStore.set(newImgKey, "image/jpeg");
+    const cleanupItem = await createListing(env, artisanToken, {
+      title: "Cleanup Test Vase",
+      priceAmount: 19000,
+    });
+    await app.request(
+      `/products/${cleanupItem.id}`,
+      { method: "PATCH", headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ images: [oldImgKey] }) },
+      env,
+    );
+    await app.request(
+      `/products/${cleanupItem.id}`,
+      { method: "PATCH", headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ images: [newImgKey] }) },
+      env,
+    );
+    assert(!mediaStore.has(oldImgKey), "replaced image key should be deleted from R2");
+    assert(mediaStore.has(newImgKey), "retained image key should remain in R2");
+
     console.log(
-      "PRODUCT TESTS PASSED (auth on create/presign, validation, public feed + filters (type/tags/materials/region/search/price/sort), detail with artisan info, artisan-only patch, per-type PATCH rules, artisan storefront + featured list, removed hides, presign batch + limits, media serving, rich HTML sanitization + telemetry header, SKU tracking & creator attribution)",
+      "PRODUCT TESTS PASSED (auth on create/presign, validation, public feed + filters (type/tags/materials/region/search/sku/price/sort), detail with artisan info, artisan-only patch, per-type PATCH rules, artisan storefront + featured list, removed hides, presign batch + limits, media serving + ACL, CORS allowlist, R2 orphan cleanup, rich HTML sanitization + telemetry header, SKU tracking & creator attribution)",
     );
   } finally {
     jwksServer.close();

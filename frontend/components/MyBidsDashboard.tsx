@@ -13,10 +13,10 @@ import { useToast } from "@/components/ui/Toast";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ListRowSkeleton } from "@/components/ui/Skeleton";
 
-const STATUS_BADGE: Record<MyBidRow["status"], { label: string; cls: string }> = {
-  active: { label: "Active", cls: "badge-success" },
-  withdrawn: { label: "Withdrawn", cls: "badge-neutral" },
-  accepted: { label: "Accepted", cls: "badge-accent" },
+const STATUS_TEXT: Record<MyBidRow["status"], { label: string; cls: string }> = {
+  active: { label: "Active", cls: "text-success" },
+  withdrawn: { label: "Withdrawn", cls: "text-muted" },
+  accepted: { label: "Accepted", cls: "text-accent-strong" },
 };
 
 const PRODUCT_STATUS_LABEL: Record<ProductStatus, string> = {
@@ -115,7 +115,7 @@ export function MyBidsDashboard() {
       ) : (
         <ul className="mt-6 flex flex-col gap-3">
           {bids.map((bid) => {
-            const meta = STATUS_BADGE[bid.status];
+            const meta = STATUS_TEXT[bid.status];
             return (
               <li key={bid.id} className="card flex items-center gap-4 p-4 transition-shadow hover:shadow-lifted">
                 {bid.product ? (
@@ -150,10 +150,12 @@ export function MyBidsDashboard() {
                       This listing is {PRODUCT_STATUS_LABEL[bid.product.status]}.
                     </p>
                   )}
-                  <p className="mt-1 text-base font-semibold text-foreground">
+                  <p className="tabular-nums-price mt-1 text-base font-semibold text-foreground">
                     {formatPrice(bid.amount, bid.currency)}
                   </p>
-                  <span className={cn("badge mt-1", meta.cls)}>{meta.label}</span>
+                  <p className={cn("mt-0.5 text-xs font-semibold uppercase tracking-wide", meta.cls)}>
+                    {meta.label}
+                  </p>
                 </div>
                 {bid.status === "active" ? (
                   <button

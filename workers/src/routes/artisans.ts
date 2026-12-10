@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { refreshExpiredReservation } from "../lib/bids";
 import { firestoreFromEnv } from "../lib/firestore";
 import { httpError } from "../lib/http";
+import { deleteR2Keys } from "../lib/media-cleanup";
 import {
   BadRequestError,
   asString,
@@ -216,10 +217,16 @@ artisanRoutes.patch("/me", authMiddleware, async (c) => {
   }
 
   const db = firestoreFromEnv(c.env);
+  const existing = updates.photoUrl !== undefined ? await db.getDoc<User>(`${collections.users}/${user.uid}`) : null;
   const updated = await db.updateDoc<User>(`${collections.users}/${user.uid}`, {
     ...updates,
+    isSeller: true,
     updatedAt: new Date().toISOString(),
   });
+
+  if (existing?.photoUrl && updates.photoUrl !== undefined && existing.photoUrl !== updates.photoUrl) {
+    await deleteR2Keys(c.env, [existing.photoUrl], user.uid);
+  }
 
   return c.json({
     user: {

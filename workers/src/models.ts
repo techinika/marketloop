@@ -115,6 +115,8 @@ export interface User {
   ratingCount?: number;
   /** Admin flag, set manually in Firestore (no self-serve admin signup). */
   isAdmin?: boolean;
+  /** Whether the user has enabled their artisan/seller storefront mode. */
+  isSeller?: boolean;
   /** ISO timestamp when the phone number was verified by OTP. Absent until then. */
   phoneVerifiedAt?: string | null;
   /** Which document the user uploaded for identity verification. */
@@ -238,6 +240,12 @@ export interface Order {
   productType?: ProductType;
   /** Units purchased (1 for made-to-order; >1 for multi-unit ready-to-ship). */
   quantity?: number;
+  /** True when RTS stock was atomically reserved at order initiation. */
+  stockReserved?: boolean;
+  /** Shared batch identifier when created from multi-item bag checkout. */
+  cartCheckoutId?: string | null;
+  /** Combined charge amount across all items in a multi-item bag checkout. */
+  cartBatchTotal?: number | null;
   agreedAmount: number;
   currency: Currency;
   deliveryFee: number;

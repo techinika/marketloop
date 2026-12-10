@@ -18,9 +18,57 @@ import { verificationRoutes } from "./routes/verifications";
 import { walletRoutes } from "./routes/wallet";
 import { webhookRoutes } from "./routes/webhooks";
 
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+  "https://handi.studio",
+  "https://www.handi.studio",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
+
+function isAllowedOrigin(origin: string, env: Env): boolean {
+  if (!origin) return false;
+  if (DEFAULT_ALLOWED_ORIGINS.has(origin)) return true;
+
+  if (env.FRONTEND_URL) {
+    try {
+      if (new URL(env.FRONTEND_URL).origin === origin) return true;
+    } catch {
+      // Ignore malformed FRONTEND_URL
+    }
+  }
+
+  if (env.ALLOWED_ORIGINS) {
+    const extras = env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
+    if (extras.includes(origin)) return true;
+  }
+
+  // Local dev / AI Studio preview containers
+  if (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) return true;
+  if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/.test(origin)) return true;
+
+  return false;
+}
+
 const app = new Hono<AppEnv>();
 
-app.use("*", cors());
+app.use(
+  "/media/*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "HEAD", "OPTIONS"],
+  }),
+);
+
+app.use(
+  "*",
+  cors({
+    origin: (origin, c) => (isAllowedOrigin(origin, c.env) ? origin : null),
+    allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allowHeaders: ["Authorization", "Content-Type", "X-Request-Id"],
+    exposeHeaders: ["X-Request-Id"],
+    maxAge: 86400,
+  }),
+);
 
 app.use("*", async (c, next) => {
   const startedAt = Date.now();

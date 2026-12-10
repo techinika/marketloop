@@ -22,11 +22,11 @@ import { EmptyState } from "@/components/ui/EmptyState";
 
 const PHONE_RE = /^\+[1-9]\d{6,14}$/;
 
-const STATUS_BADGE: Record<VerificationState["verificationStatus"], { label: string; cls: string }> = {
-  unverified: { label: "Not verified", cls: "badge-neutral" },
-  pending: { label: "Under review", cls: "badge-warning" },
-  verified: { label: "Verified", cls: "badge-success" },
-  rejected: { label: "Needs attention", cls: "badge-warning" },
+const STATUS_TEXT: Record<VerificationState["verificationStatus"], { label: string; cls: string }> = {
+  unverified: { label: "Not verified", cls: "text-muted" },
+  pending: { label: "Under review", cls: "text-warning" },
+  verified: { label: "Verified", cls: "text-success" },
+  rejected: { label: "Needs attention", cls: "text-danger" },
 };
 
 function formatDate(iso: string | null | undefined): string | null {
@@ -41,7 +41,7 @@ function formatDate(iso: string | null | undefined): string | null {
 }
 
 export default function VerificationPage() {
-  const { firebaseUser: user, openAuthSheet } = useSession();
+  const { firebaseUser: user, openAuthSheet, refreshProfile } = useSession();
   const { toast } = useToast();
 
   const [state, setState] = useState<VerificationState | null>(null);
@@ -131,7 +131,7 @@ export default function VerificationPage() {
     try {
       await confirmPhoneOtp(phone.trim(), code.trim());
       setCode("");
-      const next = await fetchVerificationState();
+      const [next] = await Promise.all([fetchVerificationState(), refreshProfile()]);
       setState(next);
       toast({ title: "Phone verified", description: "Your number now shows as verified." });
     } catch (err) {
@@ -173,6 +173,7 @@ export default function VerificationPage() {
       setState((prev) =>
         prev ? { ...prev, verificationStatus: result.verificationStatus, idDocumentType: documentType } : prev,
       );
+      await refreshProfile();
       toast({ title: "Submitted for review", description: "An admin will review your ID shortly." });
     } catch (err) {
       setIdError(err instanceof Error ? err.message : "Upload failed. Please try again.");
@@ -221,7 +222,7 @@ export default function VerificationPage() {
     );
   }
 
-  const statusBadge = state ? STATUS_BADGE[state.verificationStatus] : null;
+  const statusBadge = state ? STATUS_TEXT[state.verificationStatus] : null;
   const phoneVerified = Boolean(state?.phoneVerifiedAt);
   const pending = state?.verificationStatus === "pending";
   const verified = state?.verificationStatus === "verified";
@@ -238,11 +239,9 @@ export default function VerificationPage() {
           <section className="card p-6">
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm font-medium text-foreground">Phone number</p>
-              {phoneVerified ? (
-                <span className="badge badge-success">Verified</span>
-              ) : (
-                <span className="badge badge-neutral">Not verified</span>
-              )}
+              <span className={cn("text-xs font-semibold", phoneVerified ? "text-success" : "text-muted")}>
+                {phoneVerified ? "Verified" : "Not verified"}
+              </span>
             </div>
 
             {phoneVerified ? (
@@ -300,7 +299,7 @@ export default function VerificationPage() {
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm font-medium text-foreground">Identity document</p>
               {statusBadge && (
-                <span className={cn("badge", statusBadge.cls)}>{statusBadge.label}</span>
+                <span className={cn("text-xs font-semibold", statusBadge.cls)}>{statusBadge.label}</span>
               )}
             </div>
 

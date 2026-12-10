@@ -15,13 +15,13 @@ import { cn } from "@/lib/cn";
 import { RatingBadge } from "@/components/ui/Rating";
 import { RichText } from "@/components/ui/RichText";
 
-const STATUS_BADGE: Record<EscrowStatus, string> = {
-  pending_payment: "badge-warning",
-  held: "badge-info",
-  released: "badge-success",
-  refunded: "badge-neutral",
-  refund_requested: "badge-warning",
-  failed: "badge-danger",
+const STATUS_TEXT: Record<EscrowStatus, string> = {
+  pending_payment: "text-warning",
+  held: "text-info",
+  released: "text-success",
+  refunded: "text-muted",
+  refund_requested: "text-warning",
+  failed: "text-danger",
 };
 
 function formatDate(iso: string): string {
@@ -134,7 +134,7 @@ export default function AdminOrderDetailPage() {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Order {order.id.slice(0, 8)}</h1>
         <div className="flex items-center gap-2.5">
-          <span className={cn("badge", STATUS_BADGE[order.escrowStatus])}>
+          <span className={cn("text-xs font-semibold uppercase tracking-wide", STATUS_TEXT[order.escrowStatus])}>
             {order.escrowStatus.replaceAll("_", " ")}
           </span>
           <button

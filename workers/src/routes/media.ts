@@ -7,13 +7,24 @@ export const mediaRoutes = new Hono<AppEnv>();
 
 /**
  * GET /media/*key
- * Serves an R2 object by key (used to display product images/videos without
- * needing a public bucket or a custom domain). Keys are uuid-based, so this
- * is public-by-design: any key in the bucket is retrievable.
+ * Serves a public upload object by key (product images/videos and studio logos).
+ * Explicitly restricted to the `uploads/` prefix so private R2 prefixes
+ * (such as `id-documents/` KYC files) can never be read through /media.
  */
 mediaRoutes.get("/:key{.*}", async (c) => {
-  const key = c.req.param("key");
-  if (!key) return httpError(c, 400, "Missing key");
+  const rawKey = c.req.param("key");
+  if (!rawKey) return httpError(c, 400, "Missing key");
+
+  let key: string;
+  try {
+    key = decodeURIComponent(rawKey);
+  } catch {
+    return httpError(c, 400, "Invalid key encoding");
+  }
+
+  if (key.includes("..") || key.includes("\\") || !key.startsWith("uploads/")) {
+    return httpError(c, 403, "Access denied");
+  }
 
   const object = await c.env.IMAGES.get(key);
   if (!object) return httpError(c, 404, "Not found");
@@ -22,6 +33,7 @@ mediaRoutes.get("/:key{.*}", async (c) => {
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  headers.set("X-Content-Type-Options", "nosniff");
 
   return new Response(object.body, { headers });
 });

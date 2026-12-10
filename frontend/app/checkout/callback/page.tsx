@@ -122,11 +122,8 @@ export default function CheckoutCallbackPage({
           </>
         ) : success ? (
           <>
-            <span className="badge badge-success">
-              <span className="size-1.5 rounded-full bg-success" />
-              Payment confirmed
-            </span>
-            <h1 className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
+            <p className="eyebrow text-success">Payment confirmed</p>
+            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-foreground">
               Thank you for your purchase
             </h1>
             <p className="mt-3 text-sm leading-6 text-secondary">
@@ -158,11 +155,8 @@ export default function CheckoutCallbackPage({
           </>
         ) : (
           <>
-            <span className="badge badge-accent">
-              <span className="size-1.5 rounded-full bg-accent" />
-              Confirming payment
-            </span>
-            <h1 className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
+            <p className="eyebrow text-accent-strong">Confirming payment</p>
+            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-foreground">
               Finishing up
             </h1>
             <p className={cn("mt-3 text-sm leading-6 text-secondary", "max-w-sm mx-auto")}>

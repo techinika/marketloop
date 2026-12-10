@@ -341,5 +341,50 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
     }
   }
 
+  // Clean up abandoned pending_payment checkouts older than 2 hours so RTS
+  // stock and MTO capacity don't stay locked indefinitely.
+  const pendingCutoff = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const stalePending = await db.queryCollection<Order>(collections.orders, {
+    filters: [
+      { field: "escrowStatus", op: "==", value: "pending_payment" },
+      { field: "createdAt", op: "<", value: pendingCutoff },
+    ],
+  });
+  for (const order of stalePending) {
+    if (order.escrowStatus !== "pending_payment" || !(order.createdAt < pendingCutoff)) continue;
+    try {
+      const snap = await db.getDocWithTime<Order>(`${collections.orders}/${order.id}`);
+      if (!snap || snap.doc.escrowStatus !== "pending_payment") continue;
+      const marked = await db.updateDocIf<Order>(
+        `${collections.orders}/${order.id}`,
+        { escrowStatus: "failed", updatedAt: now },
+        snap.updateTime,
+      );
+      if (!marked) continue;
+      if (order.productType === "ready_to_ship") {
+        if (order.stockReserved === true) {
+          await restoreReadyToShipStock(env, order.productId, order.quantity ?? 1);
+        }
+      } else {
+        await adjustMadeToOrderSlots(env, order.productId, -1);
+        const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
+        if (
+          product &&
+          product.artisanId === order.artisanId &&
+          (product.status === "reserved" || product.status === "sold")
+        ) {
+          await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
+            status: "active",
+            reservedBy: null,
+            reservedUntil: null,
+            updatedAt: now,
+          });
+        }
+      }
+    } catch (err) {
+      console.error(`Pending order cleanup failed for ${order.id}:`, err);
+    }
+  }
+
   return result;
 }

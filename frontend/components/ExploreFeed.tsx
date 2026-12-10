@@ -471,24 +471,24 @@ export function ProductCard({ product }: { product: Product }) {
 /** Availability text for feed cards and detail pages. */
 export function availabilityMeta(product: Product): { label: string; cls: string } | null {
   if (product.status !== "active") return null;
-  if (product.isBiddingEnabled) return { label: "Accepting offers", cls: "badge-info" };
+  if (product.isBiddingEnabled) return { label: "Accepting offers", cls: "text-info" };
   if (product.productType === "made_to_order") {
     const cap = product.maxConcurrentOrders ?? null;
     const fullyBooked =
       product.acceptingOrders === false ||
       (cap !== null && (product.currentOpenOrders ?? 0) >= cap);
-    if (fullyBooked) return { label: "Fully booked", cls: "badge-neutral" };
+    if (fullyBooked) return { label: "Fully booked", cls: "text-muted" };
     return {
       label: product.productionTimeDays > 0
         ? `Made in ~${product.productionTimeDays}d`
         : "Made to order",
-      cls: "badge-ochre",
+      cls: "text-ochre",
     };
   }
   if (product.productType === "ready_to_ship") {
     return (product.quantityAvailable ?? 0) > 0
-      ? { label: "Ready to ship", cls: "badge-secondary" }
-      : { label: "Sold out", cls: "badge-neutral" };
+      ? { label: "Ready to ship", cls: "text-accent-secondary" }
+      : { label: "Sold out", cls: "text-muted" };
   }
   return null;
 }

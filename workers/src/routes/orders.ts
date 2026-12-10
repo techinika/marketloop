@@ -13,7 +13,11 @@ import {
   sanitizeRichHtml,
   stripHtmlTags,
 } from "../lib/validation";
-import { adjustMadeToOrderSlots } from "../lib/inventory";
+import {
+  adjustMadeToOrderSlots,
+  reserveReadyToShipStock,
+  restoreReadyToShipStock,
+} from "../lib/inventory";
 import {
   applyUserRating,
   isMessageTextValid,
@@ -25,6 +29,7 @@ import { createNotification } from "../lib/notify";
 import { paypackFromEnv } from "../lib/paypack";
 import { pesapalFromEnv } from "../lib/pesapal";
 import { authMiddleware } from "../middleware/auth";
+import { rateLimit } from "../middleware/rate-limit";
 import {
   collections,
   type Bid,
@@ -176,26 +181,43 @@ function productSummary(product: (Product & { id: string }) | null, productId: s
     : null;
 }
 
+const PENDING_ORDER_TTL_MS = 30 * 60 * 1000;
+const MAX_CART_ITEMS = 20;
+
 /**
  * Lazily returns a Pesapal IPN notification id: the PESAPAL_IPN_ID env override
- * wins; otherwise the id is registered once and cached in Firestore
- * (`platform/pesapal-ipn`) so it isn't re-registered on every order.
+ * wins; otherwise the id is registered against the Worker's /webhooks/pesapal-ipn
+ * endpoint and cached in Firestore (`platform/pesapal-ipn`). Stale entries
+ * pointing to a different URL are automatically re-registered.
  */
 async function ensurePesapalIpnId(c: Context<AppEnv>): Promise<string> {
   if (c.env.PESAPAL_IPN_ID) return c.env.PESAPAL_IPN_ID;
+  const workerOrigin = (c.env.WORKER_URL ?? new URL(c.req.url).origin).replace(/\/+$/, "");
+  const secretQuery = c.env.PESAPAL_IPN_SECRET
+    ? `?secret=${encodeURIComponent(c.env.PESAPAL_IPN_SECRET)}`
+    : "";
+  const ipnUrl = `${workerOrigin}/webhooks/pesapal-ipn${secretQuery}`;
+
   const db = firestoreFromEnv(c.env);
-  const cached = await db.getDoc<{ notificationId: string }>(`${collections.platform}/pesapal-ipn`);
-  if (cached?.notificationId) return cached.notificationId;
+  const cached = await db.getDoc<{ notificationId: string; url?: string }>(
+    `${collections.platform}/pesapal-ipn`,
+  );
+  if (cached?.notificationId && cached.url === ipnUrl) {
+    return cached.notificationId;
+  }
 
   const pesapal = pesapalFromEnv(c.env);
-  const secretQuery = c.env.PESAPAL_IPN_SECRET ? `?secret=${encodeURIComponent(c.env.PESAPAL_IPN_SECRET)}` : "";
-  const ipnUrl = `${c.env.FRONTEND_URL ?? "http://localhost:3000"}/webhooks/pesapal-ipn${secretQuery}`;
   const notificationId = await pesapal.registerIPN(ipnUrl);
-  await db.createDoc<{ notificationId: string; url: string; createdAt: string }>(
-    collections.platform,
-    "pesapal-ipn",
-    { notificationId, url: ipnUrl, createdAt: new Date().toISOString() },
-  );
+  const record = { notificationId, url: ipnUrl, createdAt: new Date().toISOString() };
+  if (cached) {
+    await db.updateDoc(`${collections.platform}/pesapal-ipn`, record);
+  } else {
+    await db.createDoc<{ notificationId: string; url: string; createdAt: string }>(
+      collections.platform,
+      "pesapal-ipn",
+      record,
+    );
+  }
   return notificationId;
 }
 
@@ -206,7 +228,11 @@ async function ensurePesapalIpnId(c: Context<AppEnv>): Promise<string> {
  * RWF: Paypack cashin (returns immediately; webhook confirms).
  * USD: Pesapal hosted page (returns redirect_url).
  */
-orderRoutes.post("/", authMiddleware, async (c) => {
+orderRoutes.post(
+  "/",
+  rateLimit({ bucket: "orders-create", limit: 60, windowSeconds: 300 }),
+  authMiddleware,
+  async (c) => {
   const user = c.get("user");
 
   let body: Record<string, unknown>;
@@ -386,7 +412,8 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     throw err;
   }
 
-  // Dedupe: reuse an existing pending_payment order (retry / double-click safe).
+  // Dedupe: reuse an existing pending_payment order only when it is recent,
+  // still holds a payment reference, and matches the buyer's current params.
   const pending = await db.queryCollection<Order>(collections.orders, {
     filters: [
       { field: "productId", op: "==", value: product.id },
@@ -396,13 +423,50 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     limit: 1,
   });
   if (pending[0]) {
-    return c.json({
-      order: pending[0],
-      ...(pending[0].paymentRedirectUrl ? { redirectUrl: pending[0].paymentRedirectUrl } : {}),
+    const p = pending[0];
+    const ageMs = Date.now() - Date.parse(p.createdAt);
+    const samePlan = p.paymentPlan === paymentPlan;
+    const sameQty = (p.quantity ?? 1) === quantity;
+    const sameAddr =
+      body.deliveryAddress === undefined || (p.deliveryAddress ?? null) === deliveryAddress;
+    const sameInst =
+      body.deliveryInstructions === undefined ||
+      (p.deliveryInstructions ?? null) === deliveryInstructions;
+    if (
+      Number.isFinite(ageMs) &&
+      ageMs < PENDING_ORDER_TTL_MS &&
+      Boolean(p.paymentReference) &&
+      samePlan &&
+      sameQty &&
+      sameAddr &&
+      sameInst
+    ) {
+      return c.json({
+        order: p,
+        ...(p.paymentRedirectUrl ? { redirectUrl: p.paymentRedirectUrl } : {}),
+      });
+    }
+    await db.updateDoc<Order>(`${collections.orders}/${p.id}`, {
+      escrowStatus: "failed",
+      updatedAt: now,
     });
+    if (p.productType === "ready_to_ship" && p.stockReserved === true) {
+      await restoreReadyToShipStock(c.env, product.id, p.quantity ?? 1);
+    } else if (p.productType !== "ready_to_ship") {
+      await adjustMadeToOrderSlots(c.env, product.id, -1);
+    }
   }
 
-  // Reuse a failed order so the same idempotency key stays valid across retries.
+  // Reserve ready-to-ship stock atomically BEFORE initiating payment so parallel
+  // buyers cannot oversell limited units.
+  if (isRts) {
+    const reserved = await reserveReadyToShipStock(c.env, product.id, quantity);
+    if (!reserved) {
+      return httpError(c, 409, "This item is no longer available in the requested quantity");
+    }
+  }
+
+  // Reuse a failed order only when its parameters match (keeps Paypack idempotency consistent).
   const failed = await db.queryCollection<Order>(collections.orders, {
     filters: [
       { field: "productId", op: "==", value: product.id },
@@ -418,6 +482,7 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     buyerId: user.uid,
     productType: isRts ? ("ready_to_ship" as const) : ("made_to_order" as const),
     quantity,
+    stockReserved: isRts,
     agreedAmount: agreed,
     currency,
     deliveryFee,
@@ -451,8 +516,16 @@ orderRoutes.post("/", authMiddleware, async (c) => {
   };
 
   let order: Order & { id: string };
-  if (failed[0]) {
-    order = await db.updateDoc<Order>(`${collections.orders}/${failed[0].id}`, orderFields);
+  const reusableFailed =
+    failed[0] &&
+    (failed[0].quantity ?? 1) === quantity &&
+    failed[0].totalPaid === totalPaid &&
+    failed[0].paymentPlan === paymentPlan
+      ? failed[0]
+      : null;
+
+  if (reusableFailed) {
+    order = await db.updateDoc<Order>(`${collections.orders}/${reusableFailed.id}`, orderFields);
   } else {
     order = await db.createDoc<Order>(collections.orders, undefined, orderFields);
   }
@@ -479,7 +552,9 @@ orderRoutes.post("/", authMiddleware, async (c) => {
         escrowStatus: "failed",
         updatedAt: now,
       });
-      if (!isRts) {
+      if (isRts) {
+        await restoreReadyToShipStock(c.env, product.id, quantity);
+      } else {
         await adjustMadeToOrderSlots(c.env, product.id, -1);
       }
       return c.json({
@@ -525,7 +600,9 @@ orderRoutes.post("/", authMiddleware, async (c) => {
       escrowStatus: "failed",
       updatedAt: now,
     });
-    if (!isRts) {
+    if (isRts) {
+      await restoreReadyToShipStock(c.env, product.id, quantity);
+    } else {
       await adjustMadeToOrderSlots(c.env, product.id, -1);
     }
     return c.json({
@@ -533,6 +610,345 @@ orderRoutes.post("/", authMiddleware, async (c) => {
     }, 502);
   }
 });
+
+/**
+ * POST /orders/cart — checks out 1–20 bag items (same currency) in a single
+ * Paypack or Pesapal charge, creating one escrow Order per item linked by
+ * `cartCheckoutId` and deduplicating courier delivery fees per artisan.
+ */
+orderRoutes.post(
+  "/cart",
+  rateLimit({ bucket: "orders-cart", limit: 30, windowSeconds: 300 }),
+  authMiddleware,
+  async (c) => {
+    const user = c.get("user");
+
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return httpError(c, 400, "Invalid JSON body");
+    }
+
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > MAX_CART_ITEMS) {
+      return httpError(c, 400, `items must contain 1-${MAX_CART_ITEMS} entries`);
+    }
+
+    const mergedByProduct = new Map<string, number>();
+    for (let i = 0; i < body.items.length; i++) {
+      const entry = body.items[i] as Record<string, unknown> | null;
+      const pid = typeof entry?.productId === "string" ? entry.productId.trim() : "";
+      const qtyRaw = entry?.quantity ?? 1;
+      const qty =
+        typeof qtyRaw === "number" && Number.isInteger(qtyRaw) && qtyRaw >= 1 && qtyRaw <= 20
+          ? qtyRaw
+          : NaN;
+      if (!pid || !Number.isFinite(qty)) {
+        return httpError(c, 400, `items[${i}] must include a valid productId and quantity (1-20)`);
+      }
+      const nextQty = (mergedByProduct.get(pid) ?? 0) + qty;
+      if (nextQty > 20) {
+        return httpError(c, 400, "Maximum quantity per item is 20");
+      }
+      mergedByProduct.set(pid, nextQty);
+    }
+
+    let deliveryAddress: string | null = null;
+    let deliveryInstructions: string | null = null;
+    try {
+      if (
+        body.deliveryAddress !== undefined &&
+        body.deliveryAddress !== null &&
+        body.deliveryAddress !== ""
+      ) {
+        const trimmed = asString(body.deliveryAddress, "deliveryAddress", MAX_DELIVERY_ADDRESS, 0).trim();
+        deliveryAddress = trimmed.length > 0 ? trimmed : null;
+      }
+      if (
+        body.deliveryInstructions !== undefined &&
+        body.deliveryInstructions !== null &&
+        body.deliveryInstructions !== ""
+      ) {
+        const rawInst = asString(
+          body.deliveryInstructions,
+          "deliveryInstructions",
+          MAX_DELIVERY_INSTRUCTIONS,
+          0,
+        );
+        const cleaned = sanitizeRichHtml(rawInst);
+        deliveryInstructions = stripHtmlTags(cleaned).length > 0 ? cleaned : null;
+      }
+    } catch (err) {
+      if (err instanceof BadRequestError) return httpError(c, 400, err.message);
+      throw err;
+    }
+
+    const db = firestoreFromEnv(c.env);
+    const productIds = [...mergedByProduct.keys()];
+    const fetchedMap = await db.getManyDocs<Product>(
+      productIds.map((id) => `${collections.products}/${id}`),
+    );
+
+    const validated: Array<{ product: Product & { id: string }; quantity: number; isRts: boolean }> = [];
+    let batchCurrency: "USD" | "RWF" | null = null;
+
+    for (const [pid, qty] of mergedByProduct.entries()) {
+      const raw = fetchedMap.get(pid);
+      if (!raw || raw.status === "removed") {
+        return httpError(c, 404, `Product ${pid} was not found`);
+      }
+      const product = await refreshExpiredReservation(db, raw);
+      if (product.artisanId === user.uid) {
+        return httpError(c, 400, `You cannot buy your own product ("${product.title}")`);
+      }
+      if (product.isBiddingEnabled) {
+        return httpError(c, 400, `"${product.title}" is an auction listing and must be checked out individually`);
+      }
+
+      if (batchCurrency === null) {
+        batchCurrency = product.priceCurrency;
+      } else if (product.priceCurrency !== batchCurrency) {
+        return httpError(c, 400, "All items in one bag checkout must share the same currency (USD or RWF)");
+      }
+
+      const isRts = product.productType === "ready_to_ship";
+      if (isRts) {
+        if (product.status !== "active") {
+          return httpError(c, 409, `"${product.title}" is no longer available`);
+        }
+        if (typeof product.quantityAvailable === "number" && product.quantityAvailable < qty) {
+          return httpError(c, 409, `Only ${product.quantityAvailable} left in stock for "${product.title}"`);
+        }
+      } else {
+        if (qty !== 1) {
+          return httpError(c, 400, `Made-to-order piece "${product.title}" must have quantity 1`);
+        }
+        if (product.status !== "active" && !(product.status === "reserved" && product.reservedBy === user.uid)) {
+          return httpError(c, 409, `"${product.title}" is currently reserved or unavailable`);
+        }
+        if (product.acceptingOrders === false) {
+          return httpError(c, 409, `"${product.title}" is paused for new commissions`);
+        }
+        if (
+          product.maxConcurrentOrders !== null &&
+          product.maxConcurrentOrders !== undefined &&
+          (product.currentOpenOrders ?? 0) >= product.maxConcurrentOrders
+        ) {
+          return httpError(c, 409, `"${product.title}" is at full order capacity`);
+        }
+        if (product.isCustomizable && (product.customizationOptions ?? []).some((o) => o.required)) {
+          return httpError(
+            c,
+            400,
+            `"${product.title}" has required customization options — please check it out individually`,
+          );
+        }
+      }
+
+      validated.push({ product, quantity: qty, isRts });
+    }
+
+    if (!batchCurrency || validated.length === 0) {
+      return httpError(c, 400, "Bag is empty");
+    }
+
+    let phoneNumber = "";
+    if (batchCurrency === "RWF") {
+      phoneNumber = typeof body.phoneNumber === "string" ? body.phoneNumber.trim() : "";
+      if (!PHONE_RE.test(phoneNumber)) {
+        return httpError(c, 400, "A valid phone number is required for mobile money");
+      }
+    }
+
+    // Group shipping fee once per distinct artisan (max fee among their items in bag).
+    const feeByArtisan = new Map<string, number>();
+    for (const item of validated) {
+      const prev = feeByArtisan.get(item.product.artisanId) ?? 0;
+      feeByArtisan.set(item.product.artisanId, Math.max(prev, item.product.deliveryFee ?? 0));
+    }
+    const deliveryAppliedForArtisan = new Set<string>();
+
+    // Reserve all RTS stock and MTO slots atomically with full rollback on conflict.
+    const reservedHistory: Array<{ productId: string; quantity: number; isRts: boolean }> = [];
+    const rollbackReservations = async () => {
+      for (const entry of reservedHistory) {
+        if (entry.isRts) {
+          await restoreReadyToShipStock(c.env, entry.productId, entry.quantity);
+        } else {
+          await adjustMadeToOrderSlots(c.env, entry.productId, -1);
+        }
+      }
+    };
+
+    for (const item of validated) {
+      if (item.isRts) {
+        const ok = await reserveReadyToShipStock(c.env, item.product.id, item.quantity);
+        if (!ok) {
+          await rollbackReservations();
+          return httpError(c, 409, `"${item.product.title}" ran out of stock before checkout completed`);
+        }
+        reservedHistory.push({ productId: item.product.id, quantity: item.quantity, isRts: true });
+      } else {
+        await adjustMadeToOrderSlots(c.env, item.product.id, 1);
+        reservedHistory.push({ productId: item.product.id, quantity: 1, isRts: false });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const cartCheckoutId = `cart-${crypto.randomUUID()}`;
+    const lineTotals = validated.map((item) => {
+      const unitAgreed = round2(item.product.priceAmount * item.quantity);
+      const firstForArtisan = !deliveryAppliedForArtisan.has(item.product.artisanId);
+      if (firstForArtisan) deliveryAppliedForArtisan.add(item.product.artisanId);
+      const deliveryFee = firstForArtisan ? (feeByArtisan.get(item.product.artisanId) ?? 0) : 0;
+      const totalPaid = round2(unitAgreed + deliveryFee);
+      return { item, agreedAmount: unitAgreed, deliveryFee, totalPaid };
+    });
+
+    const grandTotal = round2(lineTotals.reduce((sum, line) => sum + line.totalPaid, 0));
+    const createdOrders: Array<Order & { id: string }> = [];
+
+    for (const line of lineTotals) {
+      const order = await db.createDoc<Order>(collections.orders, undefined, {
+        productId: line.item.product.id,
+        artisanId: line.item.product.artisanId,
+        buyerId: user.uid,
+        productType: line.item.isRts ? "ready_to_ship" : "made_to_order",
+        quantity: line.item.quantity,
+        stockReserved: line.item.isRts,
+        cartCheckoutId,
+        cartBatchTotal: grandTotal,
+        agreedAmount: line.agreedAmount,
+        currency: batchCurrency,
+        deliveryFee: line.deliveryFee,
+        deliveryFeePayer: line.item.product.deliveryFeePayer,
+        totalPaid: line.totalPaid,
+        paymentPlan: "full",
+        depositAmount: line.totalPaid,
+        finalAmount: 0,
+        depositPaid: false,
+        finalPaid: false,
+        productionStatus: "pending_deposit",
+        productionStatusAt: now,
+        customizationResponses: [],
+        referenceImageUrl: null,
+        customRequestNote: null,
+        deliveryAddress,
+        deliveryInstructions,
+        cancellationRequest: null,
+        paymentProvider: batchCurrency === "RWF" ? "paypack" : "pesapal",
+        paymentReference: "",
+        paymentRedirectUrl: null,
+        finalPaymentReference: null,
+        finalPaymentRedirectUrl: null,
+        buyerPhoneNumber: batchCurrency === "RWF" ? phoneNumber : null,
+        escrowStatus: "pending_payment",
+        buyerConfirmedDelivery: false,
+        artisanConfirmedDelivery: false,
+        deliveryDeadline: "",
+        createdAt: now,
+        updatedAt: now,
+      });
+      createdOrders.push(order);
+    }
+
+    const markCreatedFailed = async () => {
+      await Promise.all(
+        createdOrders.map((o) =>
+          db.updateDoc<Order>(`${collections.orders}/${o.id}`, {
+            escrowStatus: "failed",
+            updatedAt: now,
+          }),
+        ),
+      );
+      await rollbackReservations();
+    };
+
+    if (batchCurrency === "RWF") {
+      try {
+        const { ref } = await paypackFromEnv(c.env).cashin(grandTotal, phoneNumber, cartCheckoutId);
+        const updatedOrders = await Promise.all(
+          createdOrders.map((o) =>
+            db.updateDoc<Order>(`${collections.orders}/${o.id}`, {
+              paymentReference: ref,
+              paymentProvider: "paypack",
+              buyerPhoneNumber: phoneNumber,
+              updatedAt: now,
+            }),
+          ),
+        );
+        return c.json({
+          cartCheckoutId,
+          orders: updatedOrders,
+          primaryOrder: updatedOrders[0],
+          total: grandTotal,
+          currency: batchCurrency,
+        });
+      } catch (err) {
+        await markCreatedFailed();
+        return c.json(
+          { error: err instanceof Error ? err.message : "Failed to initiate mobile money payment" },
+          502,
+        );
+      }
+    }
+
+    try {
+      const notificationId = await ensurePesapalIpnId(c);
+      const buyer = await db.getDoc<User>(`${collections.users}/${user.uid}`);
+      const nameParts = (buyer?.name ?? user.name ?? "").split(" ");
+      const primaryOrder = createdOrders[0]!;
+      const description =
+        validated.length === 1
+          ? validated[0]!.product.title
+          : `${validated[0]!.product.title} + ${validated.length - 1} more item(s)`;
+      const { orderTrackingId, redirectUrl } = await pesapalFromEnv(c.env).submitOrder({
+        id: cartCheckoutId,
+        amount: grandTotal,
+        currency: batchCurrency,
+        description,
+        callbackUrl: `${c.env.FRONTEND_URL ?? "http://localhost:3000"}/checkout/callback?orderId=${primaryOrder.id}`,
+        notificationId,
+        billingAddress: {
+          emailAddress: buyer?.email ?? user.email ?? "",
+          phoneNumber: buyer?.phone ?? "",
+          countryCode: "RW",
+          firstName: nameParts[0] ?? "Buyer",
+          lastName: nameParts.slice(1).join(" "),
+          line1: deliveryAddress ?? "",
+          city: "Kigali",
+          state: "",
+          postalCode: "",
+          zipCode: "",
+        },
+      });
+      const updatedOrders = await Promise.all(
+        createdOrders.map((o) =>
+          db.updateDoc<Order>(`${collections.orders}/${o.id}`, {
+            paymentReference: orderTrackingId,
+            paymentRedirectUrl: redirectUrl,
+            paymentProvider: "pesapal",
+            updatedAt: now,
+          }),
+        ),
+      );
+      return c.json({
+        cartCheckoutId,
+        orders: updatedOrders,
+        primaryOrder: updatedOrders[0],
+        total: grandTotal,
+        currency: batchCurrency,
+        redirectUrl,
+      });
+    } catch (err) {
+      await markCreatedFailed();
+      return c.json(
+        { error: err instanceof Error ? err.message : "Failed to start card payment" },
+        502,
+      );
+    }
+  },
+);
 
 /** GET /orders/mine — the caller's purchases (buying side), newest first. */
 orderRoutes.get("/mine", authMiddleware, async (c) => {

@@ -7,9 +7,11 @@ import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { createCartOrder, fetchOrder } from "@/lib/orders";
 import {
   getLocalStorefrontProfile,
   saveLocalOrder,
+  type CartItem,
   type LocalOrder,
 } from "@/lib/localMarket";
 import { invoiceFromLocalOrder } from "@/lib/invoices";
@@ -19,7 +21,35 @@ import { RichText } from "@/components/ui/RichText";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { SafeImage } from "@/components/ui/SafeImage";
 import { sanitizeDescription, stripHtml } from "@/lib/html";
+import type { Currency, EscrowStatus, Order } from "@/types";
 import { cn } from "@/lib/cn";
+
+const PHONE_RE = /^\+?\d{9,15}$/;
+
+function computeDeliveryTotal(items: CartItem[]): number {
+  const byArtisan = new Map<string, number>();
+  for (const item of items) {
+    if (item.product.deliveryFeePayer !== "buyer") continue;
+    const fee = item.product.deliveryFee ?? 0;
+    const prev = byArtisan.get(item.product.artisanId) ?? 0;
+    if (fee > prev) byArtisan.set(item.product.artisanId, fee);
+  }
+  let sum = 0;
+  for (const v of byArtisan.values()) sum += v;
+  return sum;
+}
+
+interface BatchReceipt {
+  cartCheckoutId: string;
+  primaryOrderId: string;
+  orders: Order[];
+  total: number;
+  currency: Currency;
+  deliveryAddress: string;
+  buyerPhone: string;
+  deliveryInstructions?: string;
+  escrowStatus: EscrowStatus;
+}
 
 export function CartDrawer() {
   const { user } = useSession();
@@ -28,7 +58,7 @@ export function CartDrawer() {
 
 function CartDrawerPanel() {
   const { items, count, isOpen, closeCart, updateQuantity, removeItem, clearCart } = useCart();
-  const { user, saveDeliveryAddress } = useSession();
+  const { user, firebaseUser, firebaseConfigured, openAuthSheet, saveDeliveryAddress } = useSession();
   const { toast } = useToast();
 
   const [step, setStep] = useState<"bag" | "checkout" | "receipt">("bag");
@@ -38,8 +68,10 @@ function CartDrawerPanel() {
   const [saveAddressToAccount, setSaveAddressToAccount] = useState(false);
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"momo" | "card">("momo");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<LocalOrder | null>(null);
+  const [placedBatch, setPlacedBatch] = useState<BatchReceipt | null>(null);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   useEffect(() => {
@@ -59,6 +91,7 @@ function CartDrawerPanel() {
     if (step === "receipt") {
       setStep("bag");
       setPlacedOrder(null);
+      setPlacedBatch(null);
     }
     setError(null);
     closeCart();
@@ -70,6 +103,7 @@ function CartDrawerPanel() {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- show new bag items instead of stale receipt
       setStep("bag");
       setPlacedOrder(null);
+      setPlacedBatch(null);
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") handleClose();
@@ -78,23 +112,47 @@ function CartDrawerPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, items.length, step, handleClose]);
 
+  // Poll RWF Paypack batch checkout until webhook updates escrowStatus.
+  useEffect(() => {
+    if (
+      !isOpen ||
+      step !== "receipt" ||
+      !placedBatch ||
+      !firebaseUser ||
+      placedBatch.escrowStatus !== "pending_payment"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const detail = await fetchOrder(placedBatch.primaryOrderId);
+        if (cancelled) return;
+        const nextStatus = detail.order.escrowStatus;
+        if (nextStatus !== placedBatch.escrowStatus) {
+          setPlacedBatch((prev) => (prev ? { ...prev, escrowStatus: nextStatus } : prev));
+        }
+      } catch {
+        // Keep polling on transient network errors
+      }
+    };
+    void tick();
+    const interval = setInterval(() => void tick(), 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [isOpen, step, placedBatch, firebaseUser]);
+
   if (!isOpen) return null;
 
   const currencies = Array.from(new Set(items.map((item) => item.product.priceCurrency)));
   const hasMixedCurrencies = currencies.length > 1;
-  const primaryCurrency = currencies[0] ?? "RWF";
+  const primaryCurrency: Currency = currencies[0] === "USD" ? "USD" : "RWF";
   const subtotal = hasMixedCurrencies
     ? 0
     : items.reduce((sum, item) => sum + item.product.priceAmount * item.quantity, 0);
-  const deliveryFee = hasMixedCurrencies
-    ? 0
-    : items.reduce(
-        (max, item) =>
-          item.product.deliveryFeePayer === "buyer"
-            ? Math.max(max, item.product.deliveryFee ?? 0)
-            : max,
-        0,
-      );
+  const deliveryFee = hasMixedCurrencies ? 0 : computeDeliveryTotal(items);
   const total = subtotal + deliveryFee;
 
   const groupedTotals = currencies.map((currency) => {
@@ -103,25 +161,99 @@ function CartDrawerPanel() {
       (sum, item) => sum + item.product.priceAmount * item.quantity,
       0,
     );
-    const curDelivery = currencyItems.reduce(
-      (max, item) =>
-        item.product.deliveryFeePayer === "buyer"
-          ? Math.max(max, item.product.deliveryFee ?? 0)
-          : max,
-      0,
-    );
+    const curDelivery = computeDeliveryTotal(currencyItems);
     return { currency, subtotal: curSubtotal, delivery: curDelivery, total: curSubtotal + curDelivery };
   });
 
-  const handlePlaceOrder = (e: React.FormEvent) => {
+  const hasLocalItems = items.some((i) => i.product.id.startsWith("local-"));
+  const hasBackendItems = items.some((i) => !i.product.id.startsWith("local-"));
+
+  const handleCheckoutStep = () => {
+    setError(null);
+    if (firebaseConfigured && !firebaseUser && hasBackendItems) {
+      openAuthSheet("buyer");
+      return;
+    }
+    setPaymentMethod(primaryCurrency === "USD" ? "card" : "momo");
+    setStep("checkout");
+  };
+
+  const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     if (hasMixedCurrencies) {
       return setError("Please remove items from one currency so your order uses a single currency.");
     }
+    if (hasLocalItems && hasBackendItems) {
+      return setError("Please separate local preview items from live catalog items before checkout.");
+    }
+    if (!deliveryAddress.trim()) {
+      return setError("Please enter a delivery address or city.");
+    }
+
+    const trimmedAddress = deliveryAddress.trim();
+    const cleanedInstructions = stripHtml(deliveryInstructions)
+      ? sanitizeDescription(deliveryInstructions)
+      : undefined;
+
+    // Live backend batch checkout via POST /orders/cart
+    if (firebaseUser && !hasLocalItems) {
+      if (primaryCurrency === "RWF" && !PHONE_RE.test(buyerPhone.trim())) {
+        return setError("Enter a valid MTN MoMo / Airtel number, e.g. 0788123456.");
+      }
+      setSubmitting(true);
+      try {
+        if (saveAddressToAccount && trimmedAddress) {
+          await saveDeliveryAddress(trimmedAddress).catch(() => {});
+        }
+        const res = await createCartOrder({
+          items: items.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
+          phoneNumber: primaryCurrency === "RWF" ? buyerPhone.trim() : undefined,
+          deliveryAddress: trimmedAddress,
+          deliveryInstructions: cleanedInstructions,
+        });
+        clearCart();
+        setDeliveryInstructions("");
+
+        if (res.redirectUrl) {
+          window.location.assign(res.redirectUrl);
+          return;
+        }
+
+        setPlacedBatch({
+          cartCheckoutId: res.cartCheckoutId,
+          primaryOrderId: res.primaryOrder.id,
+          orders: res.orders,
+          total: res.total,
+          currency: res.currency,
+          deliveryAddress: trimmedAddress,
+          buyerPhone: buyerPhone.trim(),
+          deliveryInstructions: cleanedInstructions,
+          escrowStatus: res.primaryOrder.escrowStatus,
+        });
+        setStep("receipt");
+        toast({
+          title: "Payment prompt sent",
+          description: "Approve Mobile Money on your phone to confirm escrow.",
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not place your bag order.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Require sign-in when Firebase Auth is configured on live catalog items.
+    if (firebaseConfigured && !firebaseUser) {
+      openAuthSheet("buyer");
+      return;
+    }
+
+    // Offline / non-Firebase preview mode fallback
     if (!buyerName.trim()) return setError("Please enter your full name.");
     if (!buyerPhone.trim()) return setError("Please enter your phone or MoMo number.");
-    if (!deliveryAddress.trim()) return setError("Please enter a delivery address or city.");
 
     const localProfile = getLocalStorefrontProfile();
     const firstProduct = items[0]?.product;
@@ -191,10 +323,8 @@ function CartDrawerPanel() {
       currency: primaryCurrency,
       buyerName: buyerName.trim(),
       buyerPhone: buyerPhone.trim(),
-      deliveryAddress: deliveryAddress.trim(),
-      deliveryInstructions: stripHtml(deliveryInstructions)
-        ? sanitizeDescription(deliveryInstructions)
-        : undefined,
+      deliveryAddress: trimmedAddress,
+      deliveryInstructions: cleanedInstructions,
       paymentMethod,
       status: items.some((i) => i.product.productType === "made_to_order")
         ? "in_production"
@@ -202,7 +332,6 @@ function CartDrawerPanel() {
       createdAt: new Date().toISOString(),
     };
 
-    const trimmedAddress = deliveryAddress.trim();
     saveLocalOrder(order);
     if (user && saveAddressToAccount && trimmedAddress) {
       void saveDeliveryAddress(trimmedAddress).catch(() => {});
@@ -216,6 +345,8 @@ function CartDrawerPanel() {
       description: `Order ${order.id} has been sent to the artisan.`,
     });
   };
+
+  const isLiveBackendCheckout = Boolean(firebaseUser && !hasLocalItems);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-stretch sm:justify-end">
@@ -252,7 +383,11 @@ function CartDrawerPanel() {
                 ? `Your bag (${count})`
                 : step === "checkout"
                   ? "Simple checkout"
-                  : "Order confirmed"}
+                  : placedBatch?.escrowStatus === "pending_payment"
+                    ? "Confirming payment"
+                    : placedBatch?.escrowStatus === "failed"
+                      ? "Payment failed"
+                      : "Order confirmed"}
             </h2>
           </div>
           <button
@@ -270,7 +405,87 @@ function CartDrawerPanel() {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          {step === "receipt" && placedOrder ? (
+          {step === "receipt" && placedBatch ? (
+            <div className="space-y-6 py-4">
+              <div
+                className={cn(
+                  "rounded-xl border border-border p-5",
+                  placedBatch.escrowStatus === "failed" ? "bg-danger-soft" : "bg-accent-soft",
+                )}
+              >
+                <p className="text-xs font-medium uppercase tracking-wide text-accent-strong">
+                  {placedBatch.orders.length} {placedBatch.orders.length === 1 ? "order" : "orders"} ·{" "}
+                  {placedBatch.primaryOrderId.slice(0, 8)}
+                </p>
+                <p className="heading mt-2 text-2xl text-foreground">
+                  {placedBatch.escrowStatus === "pending_payment"
+                    ? "Check your phone to approve MoMo"
+                    : placedBatch.escrowStatus === "failed"
+                      ? "Payment did not complete"
+                      : "Payment held safely in escrow"}
+                </p>
+                <p className="mt-1.5 text-sm text-secondary">
+                  {placedBatch.escrowStatus === "pending_payment"
+                    ? `We sent a Mobile Money prompt to ${placedBatch.buyerPhone}. This updates automatically once confirmed.`
+                    : placedBatch.escrowStatus === "failed"
+                      ? "No funds were taken and items have been returned to stock."
+                      : "The artisan will prepare your piece and is paid once delivery is confirmed."}
+                </p>
+              </div>
+
+              <div className="space-y-3 border-t border-border pt-4 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-secondary">Deliver to</span>
+                  <span className="font-medium text-foreground">{placedBatch.deliveryAddress}</span>
+                </div>
+                {placedBatch.deliveryInstructions && (
+                  <div className="space-y-1">
+                    <span className="text-secondary">Delivery instructions</span>
+                    <RichText
+                      html={placedBatch.deliveryInstructions}
+                      className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                    />
+                  </div>
+                )}
+                {placedBatch.buyerPhone && (
+                  <div className="flex justify-between">
+                    <span className="text-secondary">MoMo contact</span>
+                    <span className="font-medium text-foreground">{placedBatch.buyerPhone}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-border pt-3 text-base font-semibold">
+                  <span className="text-foreground">Total</span>
+                  <span className="tabular-nums-price text-foreground">
+                    {formatPrice(placedBatch.total, placedBatch.currency)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-2">
+                <Link
+                  href={`/orders/${placedBatch.primaryOrderId}`}
+                  onClick={handleClose}
+                  className="btn btn-primary w-full"
+                >
+                  Track primary order
+                </Link>
+                <Link
+                  href="/orders"
+                  onClick={handleClose}
+                  className="btn btn-secondary w-full"
+                >
+                  View all orders
+                </Link>
+                <Link
+                  href="/explore"
+                  onClick={handleClose}
+                  className="btn btn-ghost w-full"
+                >
+                  Continue browsing
+                </Link>
+              </div>
+            </div>
+          ) : step === "receipt" && placedOrder ? (
             <div className="space-y-6 py-4">
               <div className="rounded-xl border border-border bg-accent-soft p-5">
                 <p className="text-xs font-medium uppercase tracking-wide text-accent-strong">
@@ -476,34 +691,40 @@ function CartDrawerPanel() {
             </ul>
           ) : (
             <form id="simple-checkout-form" onSubmit={handlePlaceOrder} className="space-y-4">
-              <div>
-                <label className="field-label" htmlFor="bag-name">
-                  Full name
-                </label>
-                <input
-                  id="bag-name"
-                  type="text"
-                  value={buyerName}
-                  onChange={(e) => setBuyerName(e.target.value)}
-                  placeholder="e.g. Diane Uwase"
-                  className="field w-full"
-                  required
-                />
-              </div>
-              <div>
-                <label className="field-label" htmlFor="bag-phone">
-                  Phone / MoMo number
-                </label>
-                <input
-                  id="bag-phone"
-                  type="tel"
-                  value={buyerPhone}
-                  onChange={(e) => setBuyerPhone(e.target.value)}
-                  placeholder="e.g. 0788 123 456"
-                  className="field w-full"
-                  required
-                />
-              </div>
+              {!isLiveBackendCheckout && (
+                <div>
+                  <label className="field-label" htmlFor="bag-name">
+                    Full name
+                  </label>
+                  <input
+                    id="bag-name"
+                    type="text"
+                    value={buyerName}
+                    onChange={(e) => setBuyerName(e.target.value)}
+                    placeholder="e.g. Diane Uwase"
+                    className="field w-full"
+                    required
+                  />
+                </div>
+              )}
+
+              {(primaryCurrency === "RWF" || !isLiveBackendCheckout) && (
+                <div>
+                  <label className="field-label" htmlFor="bag-phone">
+                    Phone / MoMo number
+                  </label>
+                  <input
+                    id="bag-phone"
+                    type="tel"
+                    value={buyerPhone}
+                    onChange={(e) => setBuyerPhone(e.target.value)}
+                    placeholder="e.g. 0788 123 456"
+                    className="field w-full"
+                    required
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="field-label" htmlFor="bag-address">
                   Delivery address
@@ -555,32 +776,47 @@ function CartDrawerPanel() {
                 </p>
               </div>
 
-              <div>
-                <span className="field-label">Payment method</span>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {(
-                    [
-                      { id: "momo", label: "Mobile Money", sub: "MTN MoMo / Airtel" },
-                      { id: "card", label: "Card", sub: "Visa / Mastercard" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setPaymentMethod(opt.id)}
-                      className={cn(
-                        "rounded-xl border p-3 text-left transition-colors",
-                        paymentMethod === opt.id
-                          ? "border-accent bg-accent-soft"
-                          : "border-border bg-background hover:border-foreground/30",
-                      )}
-                    >
-                      <span className="block text-sm font-medium text-foreground">{opt.label}</span>
-                      <span className="block text-xs text-muted">{opt.sub}</span>
-                    </button>
-                  ))}
+              {isLiveBackendCheckout ? (
+                <div className="rounded-xl border border-border bg-background p-3.5 text-xs text-secondary">
+                  <p className="font-medium text-foreground">
+                    {primaryCurrency === "RWF"
+                      ? "Payment via Mobile Money (MTN MoMo / Airtel)"
+                      : "Payment via Card (Pesapal)"}
+                  </p>
+                  <p className="mt-0.5">
+                    {primaryCurrency === "RWF"
+                      ? "You'll receive a MoMo prompt on your phone to place funds in escrow."
+                      : "You'll be redirected to Pesapal's secure card checkout."}
+                  </p>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <span className="field-label">Payment method</span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        { id: "momo", label: "Mobile Money", sub: "MTN MoMo / Airtel" },
+                        { id: "card", label: "Card", sub: "Visa / Mastercard" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPaymentMethod(opt.id)}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition-colors",
+                          paymentMethod === opt.id
+                            ? "border-accent bg-accent-soft"
+                            : "border-border bg-background hover:border-foreground/30",
+                        )}
+                      >
+                        <span className="block text-sm font-medium text-foreground">{opt.label}</span>
+                        <span className="block text-xs text-muted">{opt.sub}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {error && <p className="text-sm text-danger">{error}</p>}
             </form>
@@ -625,19 +861,25 @@ function CartDrawerPanel() {
               <button
                 type="button"
                 disabled={hasMixedCurrencies}
-                onClick={() => setStep("checkout")}
+                onClick={handleCheckoutStep}
                 className="btn btn-primary mt-4 w-full"
               >
-                Checkout
+                {firebaseConfigured && !firebaseUser && hasBackendItems
+                  ? "Sign in to checkout"
+                  : "Checkout"}
               </button>
             ) : (
               <button
                 type="submit"
                 form="simple-checkout-form"
-                disabled={hasMixedCurrencies}
+                disabled={hasMixedCurrencies || submitting}
                 className="btn btn-primary mt-4 w-full"
               >
-                Confirm order · {formatPrice(total, primaryCurrency)}
+                {submitting
+                  ? "Starting payment..."
+                  : primaryCurrency === "USD" && isLiveBackendCheckout
+                    ? `Continue to card · ${formatPrice(total, primaryCurrency)}`
+                    : `Confirm order · ${formatPrice(total, primaryCurrency)}`}
               </button>
             )}
             <p className="mt-2.5 text-center text-xs text-muted">

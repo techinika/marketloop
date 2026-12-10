@@ -140,6 +140,8 @@ export interface AuthUser {
   name: string | null;
   picture: string | null;
   isAdmin?: boolean;
+  isSeller?: boolean;
+  storeName?: string | null;
   phone?: string | null;
   savedDeliveryAddress?: string | null;
   /** Set once the phone number was confirmed via OTP. */
@@ -376,6 +378,12 @@ export interface Order {
   productType?: ProductType;
   /** Units purchased (1 for made-to-order; >1 for multi-unit ready-to-ship). */
   quantity?: number;
+  /** True when RTS stock was atomically reserved at order creation. */
+  stockReserved?: boolean;
+  /** Shared batch identifier when created via POST /orders/cart. */
+  cartCheckoutId?: string | null;
+  /** Combined total charged across all orders in a cart batch. */
+  cartBatchTotal?: number | null;
   agreedAmount: number;
   currency: string;
   deliveryFee: number;

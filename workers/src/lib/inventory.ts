@@ -62,9 +62,51 @@ export async function adjustMadeToOrderSlots(
 }
 
 /**
+ * Atomically reserves `quantity` units from a ready-to-ship product at order
+ * initiation using CAS (`updateDocIf`) so concurrent checkouts cannot oversell
+ * limited inventory. Returns true if reserved, false if insufficient stock or
+ * listing is no longer active.
+ */
+export async function reserveReadyToShipStock(
+  env: Env,
+  productId: string,
+  quantity: number,
+): Promise<boolean> {
+  const db = firestoreFromEnv(env);
+  const qty = Math.max(1, Math.floor(quantity) || 1);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snap = await db.getDocWithTime<Product>(`${collections.products}/${productId}`);
+    if (!snap) return false;
+    const product = snap.doc;
+    if (product.productType !== "ready_to_ship" || product.status !== "active") {
+      return false;
+    }
+
+    const current = typeof product.quantityAvailable === "number" ? product.quantityAvailable : 0;
+    if (current < qty) return false;
+
+    const next = current - qty;
+    const updates: Partial<Product> = {
+      quantityAvailable: next,
+      updatedAt: new Date().toISOString(),
+    };
+    if (next === 0) {
+      updates.status = "sold_out";
+      updates.reservedBy = null;
+      updates.reservedUntil = null;
+    }
+
+    if (await db.updateDocIf<Product>(`${collections.products}/${productId}`, updates, snap.updateTime)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Removes `quantity` units from a ready-to-ship product's stock once a payment
- * confirms. Marks the product "sold_out" (never "sold") when stock hits zero
- * and clears any reservation holds. No-op for made-to-order or missing products.
+ * confirms (used for legacy orders that did not pre-reserve stock).
+ * Marks the product "sold_out" (never "sold") when stock hits zero.
  */
 export async function decrementReadyToShipStock(
   env: Env,

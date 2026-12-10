@@ -67,6 +67,12 @@ function writeInstantAccount(account: InstantAccount | null): void {
   }
 }
 
+export interface ProfilePatch {
+  name?: string;
+  isSeller?: boolean;
+  savedDeliveryAddress?: string | null;
+}
+
 interface SessionContextValue {
   user: SessionUser | null;
   firebaseUser: FirebaseUser | null;
@@ -79,7 +85,9 @@ interface SessionContextValue {
   closeAuthSheet: () => void;
   continueWithGoogle: (preferredRole?: UserRole) => Promise<void>;
   signInInstant: (input: { name: string; emailOrPhone: string; role: UserRole }) => void;
-  upgradeRole: (role: UserRole) => void;
+  upgradeRole: (role: UserRole) => Promise<void>;
+  refreshProfile: () => Promise<AuthUser | null>;
+  updateProfile: (patch: ProfilePatch) => Promise<AuthUser | null>;
   saveDeliveryAddress: (address: string | null) => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -114,6 +122,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, [firebaseConfigured]);
 
+  const refreshProfile = useCallback(async (): Promise<AuthUser | null> => {
+    if (!firebaseUser) return null;
+    try {
+      const res = await apiFetch<{ user: AuthUser }>("/auth/me");
+      setBackendProfile(res.user);
+      return res.user;
+    } catch {
+      return null;
+    }
+  }, [firebaseUser]);
+
   useEffect(() => {
     if (!firebaseUser) return;
     let cancelled = false;
@@ -134,15 +153,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const user = useMemo<SessionUser | null>(() => {
     if (firebaseUser) {
-      const isAdmin = backendProfile?.isAdmin === true || instantAccount?.role === "admin";
-      const isSeller = isAdmin || instantAccount?.role === "seller";
+      // Strictly enforce backend-verified admin flag on live Firebase sessions.
+      const isAdmin = backendProfile?.isAdmin === true;
+      const isSeller =
+        isAdmin ||
+        backendProfile?.isSeller === true ||
+        (instantAccount?.uid === firebaseUser.uid && instantAccount.role === "seller");
       return {
         uid: firebaseUser.uid,
-        name: firebaseUser.displayName ?? firebaseUser.email ?? "Handi Member",
-        email: firebaseUser.email ?? "",
+        name:
+          backendProfile?.name?.trim() ||
+          firebaseUser.displayName ||
+          firebaseUser.email ||
+          "Handi Member",
+        email: backendProfile?.email ?? firebaseUser.email ?? "",
         phone: backendProfile?.phone ?? undefined,
         savedDeliveryAddress: backendProfile?.savedDeliveryAddress ?? null,
-        photoUrl: firebaseUser.photoURL,
+        photoUrl: backendProfile?.picture ?? firebaseUser.photoURL,
         role: isAdmin ? "admin" : isSeller ? "seller" : "buyer",
         isSeller,
         isAdmin,
@@ -199,18 +226,53 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const updateProfile = useCallback(
+    async (patch: ProfilePatch): Promise<AuthUser | null> => {
+      if (firebaseUser) {
+        const res = await apiFetch<{ user: AuthUser }>("/auth/me", {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        });
+        setBackendProfile(res.user);
+        return res.user;
+      }
+      if (instantAccount) {
+        const next: InstantAccount = {
+          ...instantAccount,
+          ...(patch.name !== undefined ? { name: patch.name.trim() || instantAccount.name } : {}),
+          ...(patch.isSeller !== undefined && instantAccount.role !== "admin"
+            ? { role: patch.isSeller ? "seller" : "buyer" }
+            : {}),
+          ...(patch.savedDeliveryAddress !== undefined
+            ? { savedDeliveryAddress: patch.savedDeliveryAddress }
+            : {}),
+        };
+        writeInstantAccount(next);
+        setInstantAccount(next);
+      }
+      return null;
+    },
+    [firebaseUser, instantAccount],
+  );
+
   const continueWithGoogle = useCallback(
     async (preferredRole: UserRole = "buyer") => {
       if (firebaseConfigured) {
-        const fbUser = await signInWithGoogle();
-        const roleOverride: InstantAccount = {
-          uid: fbUser.uid,
-          name: fbUser.displayName ?? "Handi Member",
-          email: fbUser.email ?? "",
-          role: preferredRole,
-        };
-        writeInstantAccount(roleOverride);
-        setInstantAccount(roleOverride);
+        await signInWithGoogle();
+        // Clear any leftover local preview account so roles come strictly from backend.
+        writeInstantAccount(null);
+        setInstantAccount(null);
+        if (preferredRole === "seller") {
+          try {
+            const res = await apiFetch<{ user: AuthUser }>("/auth/me", {
+              method: "PATCH",
+              body: JSON.stringify({ isSeller: true }),
+            });
+            setBackendProfile(res.user);
+          } catch {
+            // Non-fatal; user can still activate seller mode from Studio/Account.
+          }
+        }
         setAuthSheetOpen(false);
         return;
       }
@@ -236,7 +298,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const upgradeRole = useCallback(
-    (role: UserRole) => {
+    async (role: UserRole) => {
+      if (firebaseUser) {
+        if (role === "admin") {
+          throw new Error("Administrator access must be granted by a platform administrator.");
+        }
+        await updateProfile({ isSeller: role === "seller" });
+        return;
+      }
       if (instantAccount) {
         const next: InstantAccount = {
           ...instantAccount,
@@ -245,43 +314,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         };
         writeInstantAccount(next);
         setInstantAccount(next);
-        return;
-      }
-      if (firebaseUser) {
-        const next: InstantAccount = {
-          uid: firebaseUser.uid,
-          name: firebaseUser.displayName ?? "Handi Member",
-          email: firebaseUser.email ?? "",
-          role,
-        };
-        writeInstantAccount(next);
-        setInstantAccount(next);
       }
     },
-    [instantAccount, firebaseUser],
+    [instantAccount, firebaseUser, updateProfile],
   );
 
   const saveDeliveryAddress = useCallback(
     async (address: string | null) => {
       const cleaned = address?.trim() ? address.trim().slice(0, 300) : null;
-      if (firebaseUser) {
-        const res = await apiFetch<{ user: AuthUser }>("/auth/me", {
-          method: "PATCH",
-          body: JSON.stringify({ savedDeliveryAddress: cleaned }),
-        });
-        setBackendProfile(res.user);
-        return;
-      }
-      if (instantAccount) {
-        const next: InstantAccount = {
-          ...instantAccount,
-          savedDeliveryAddress: cleaned,
-        };
-        writeInstantAccount(next);
-        setInstantAccount(next);
-      }
+      await updateProfile({ savedDeliveryAddress: cleaned });
     },
-    [firebaseUser, instantAccount],
+    [updateProfile],
   );
 
   const signOut = useCallback(async () => {
@@ -308,6 +351,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       continueWithGoogle,
       signInInstant,
       upgradeRole,
+      refreshProfile,
+      updateProfile,
       saveDeliveryAddress,
       signOut,
     }),
@@ -324,6 +369,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       continueWithGoogle,
       signInInstant,
       upgradeRole,
+      refreshProfile,
+      updateProfile,
       saveDeliveryAddress,
       signOut,
     ],

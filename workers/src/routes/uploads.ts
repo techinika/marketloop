@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { httpError } from "../lib/http";
 import { presignUrl } from "../lib/r2-presign";
 import { authMiddleware } from "../middleware/auth";
+import { rateLimit } from "../middleware/rate-limit";
 import type { AppEnv } from "../types";
 
 export const uploadRoutes = new Hono<AppEnv>();
@@ -38,7 +39,7 @@ interface PresignFileResult {
   expiresAt: string;
 }
 
-uploadRoutes.use("/presign", authMiddleware);
+uploadRoutes.use("/presign", rateLimit({ bucket: "uploads-presign", limit: 30, windowSeconds: 300 }), authMiddleware);
 
 /**
  * POST /uploads/presign

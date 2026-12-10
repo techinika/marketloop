@@ -32,6 +32,10 @@ export interface Env {
   PESAPAL_IPN_ID?: string;
   /** Optional shared secret appended to the Pesapal IPN URL and validated on receipt. */
   PESAPAL_IPN_SECRET?: string;
+  /** Public worker base URL used to register Pesapal IPN callbacks (defaults to request origin). */
+  WORKER_URL?: string;
+  /** Comma-separated extra CORS origins allowed to call the API. */
+  ALLOWED_ORIGINS?: string;
   /** Public frontend origin used for Pesapal callbacks (defaults to http://localhost:3000). */
   FRONTEND_URL?: string;
   /** Override the Google JWKS endpoint (used in tests). */

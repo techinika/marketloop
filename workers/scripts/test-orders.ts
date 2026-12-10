@@ -194,18 +194,31 @@ function firestoreMock(input: Parameters<typeof fetch>[0], init?: RequestInit): 
         | {
             name?: string;
             fields?: Record<string, FirestoreField>;
-            currentDocument?: { updateTime?: string };
           }
         | undefined;
+      const updateMask = write.updateMask as { fieldPaths?: string[] } | undefined;
+      const currentDocument = write.currentDocument as { updateTime?: string } | undefined;
       if (update) {
         const path = (update.name ?? "").split("/documents/")[1] ?? "";
         const doc = store.get(path);
         if (!doc) return jsonResponse({ error: { code: 404, message: "Document not found.", status: "NOT_FOUND" } }, 404);
         // CAS precondition: bail with 409 when the snapshot is stale.
-        if (update.currentDocument?.updateTime && doc.updateTime !== update.currentDocument.updateTime) {
+        if (currentDocument?.updateTime && doc.updateTime !== currentDocument.updateTime) {
           return jsonResponse({ error: { code: 409, message: "conflict", status: "ABORTED" } }, 409);
         }
-        doc.fields = { ...doc.fields, ...(update.fields ?? {}) };
+        if (updateMask?.fieldPaths) {
+          const nextFields = { ...doc.fields };
+          for (const fp of updateMask.fieldPaths) {
+            if (update.fields && fp in update.fields) {
+              nextFields[fp] = update.fields[fp]!;
+            } else {
+              delete nextFields[fp];
+            }
+          }
+          doc.fields = nextFields;
+        } else {
+          doc.fields = { ...(update.fields ?? {}) };
+        }
         doc.updateTime = nextTime();
         applied.push({ updateTime: doc.updateTime });
         continue;
@@ -308,6 +321,7 @@ function paypackMock(input: Parameters<typeof fetch>[0], init?: RequestInit): Re
 // ---- Mock Pesapal server -----------------------------------------------------
 
 const pesapalSubmissions: Array<{ id: string; amount: number; notificationId: string }> = [];
+const pesapalIpnUrls: string[] = [];
 let pesapalIpnRegistrations = 0;
 let pesapalStatusByTracking = new Map<string, number>();
 // Maps tracking id -> the totalPaid expected in the GetTransactionStatus response.
@@ -323,7 +337,8 @@ function pesapalMock(input: Parameters<typeof fetch>[0], init?: RequestInit): Re
   }
   if (method === "POST" && url.pathname === "/api/URLSetup/RegisterIPN") {
     pesapalIpnRegistrations++;
-    return jsonResponse({ ipn_id: "ipn-1", url: body.url, created_date: new Date().toISOString() });
+    pesapalIpnUrls.push(String(body.url ?? ""));
+    return jsonResponse({ ipn_id: `ipn-${pesapalIpnRegistrations}`, url: body.url, created_date: new Date().toISOString() });
   }
   if (method === "POST" && url.pathname === "/api/Transactions/SubmitOrderRequest") {
     const trackingId = `tracking-${pesapalSubmissions.length + 1}`;
@@ -1489,8 +1504,187 @@ async function main(): Promise<void> {
     assert(usdRetryBody.order.id === usdFirstBody.order.id, "USD retry reuses pending_payment order");
     assert(usdRetryBody.redirectUrl === usdFirstBody.redirectUrl, "USD retry preserves redirectUrl");
 
+    // ---- H8. Pesapal IPN registers against Worker URL + IPN secret check ----
+    assert(
+      pesapalIpnUrls[0]?.endsWith("/webhooks/pesapal-ipn") &&
+        !pesapalIpnUrls[0]?.startsWith("http://localhost:3000"),
+      `Pesapal IPN should register against Worker URL, got ${pesapalIpnUrls[0]}`,
+    );
+    const secretEnv = { ...env, PESAPAL_IPN_SECRET: "top-secret-ipn" };
+    const noSecretIpn = await app.request(
+      "/webhooks/pesapal-ipn?orderTrackingId=tracking-1",
+      { method: "GET" },
+      secretEnv,
+    );
+    assert(noSecretIpn.status === 401, `missing IPN secret must be 401, got ${noSecretIpn.status}`);
+    const badSecretIpn = await app.request(
+      "/webhooks/pesapal-ipn?orderTrackingId=tracking-1&secret=wrong",
+      { method: "GET" },
+      secretEnv,
+    );
+    assert(badSecretIpn.status === 401, `wrong IPN secret must be 401, got ${badSecretIpn.status}`);
+    const okSecretIpn = await app.request(
+      "/webhooks/pesapal-ipn?orderTrackingId=tracking-1&secret=top-secret-ipn",
+      { method: "GET" },
+      secretEnv,
+    );
+    assert(okSecretIpn.status === 200, `matching IPN secret must be 200, got ${okSecretIpn.status}`);
+
+    // ---- H9. Atomic RTS stock reservation + Paypack amount mismatch restore ---
+    const limitedProd = await createProduct(artisanToken, {
+      title: "Limited 1-unit Vase",
+      priceAmount: 25000,
+      productType: "ready_to_ship",
+      quantityAvailable: 1,
+    });
+    const rtsBuy1 = await app.request(
+      "/orders",
+      json(buyerToken, { productId: limitedProd, phoneNumber: "0788123456", quantity: 1 }),
+      env,
+    );
+    assert(rtsBuy1.status === 200, `RTS 1st checkout failed: ${rtsBuy1.status}`);
+    const rtsOrder1 = ((await rtsBuy1.json()) as { order: Order & { id: string } }).order;
+    assert(rtsOrder1.stockReserved === true, "RTS order marks stockReserved=true");
+
+    const rtsProdAfterReserve = await db.getDoc<Product>(`${collections.products}/${limitedProd}`);
+    assert(rtsProdAfterReserve?.quantityAvailable === 0 && rtsProdAfterReserve.status === "sold_out", "stock reserved at initiation");
+
+    const oversellAttempt = await app.request(
+      "/orders",
+      json(strangerToken, { productId: limitedProd, phoneNumber: "0788123456", quantity: 1 }),
+      env,
+    );
+    assert(oversellAttempt.status === 409, `second buyer must get 409 on reserved RTS stock, got ${oversellAttempt.status}`);
+
+    // Forged/mismatched Paypack webhook amount fails the order and restores stock.
+    const mismatchRes = await paypackWebhook({
+      ref: rtsOrder1.paymentReference,
+      status: "successful",
+      kind: "CASHIN",
+      amount: 100,
+    });
+    assert(mismatchRes.status === 400, `Paypack amount mismatch must return 400, got ${mismatchRes.status}`);
+    const restoredProd = await db.getDoc<Product>(`${collections.products}/${limitedProd}`);
+    assert(restoredProd?.quantityAvailable === 1 && restoredProd.status === "active", "stock restored after failed/mismatched webhook");
+
+    // ---- H10. Multi-item Bag Checkout (POST /orders/cart) ------------------
+    const bagRwf1 = await createProduct(artisanToken, {
+      title: "Bag Basket 1",
+      priceAmount: 10000,
+      deliveryFee: 2500,
+      productType: "ready_to_ship",
+      quantityAvailable: 3,
+    });
+    const bagRwf2 = await createProduct(artisanToken, {
+      title: "Bag Basket 2",
+      priceAmount: 15000,
+      deliveryFee: 1000,
+      productType: "ready_to_ship",
+      quantityAvailable: 1,
+    });
+    const bagUsd = await createProduct(artisanToken, {
+      title: "Bag USD Mask",
+      priceAmount: 80,
+      priceCurrency: "USD",
+      deliveryFee: 15,
+      productType: "ready_to_ship",
+      quantityAvailable: 2,
+    });
+
+    // Mixed currency cart rejected cleanly.
+    const mixedBag = await app.request(
+      "/orders/cart",
+      json(buyerToken, {
+        items: [
+          { productId: bagRwf1, quantity: 1 },
+          { productId: bagUsd, quantity: 1 },
+        ],
+        phoneNumber: "0788123456",
+      }),
+      env,
+    );
+    assert(mixedBag.status === 400, `mixed currency bag must be 400, got ${mixedBag.status}`);
+
+    // Stock conflict on item 2 must roll back item 1's reserved stock.
+    const rollbackBag = await app.request(
+      "/orders/cart",
+      json(buyerToken, {
+        items: [
+          { productId: bagRwf1, quantity: 1 },
+          { productId: bagRwf2, quantity: 5 },
+        ],
+        phoneNumber: "0788123456",
+      }),
+      env,
+    );
+    assert(rollbackBag.status === 409, `insufficient stock in cart should be 409, got ${rollbackBag.status}`);
+    const afterRollback = await db.getDoc<Product>(`${collections.products}/${bagRwf1}`);
+    assert(afterRollback?.quantityAvailable === 3, "cart failure must roll back stock on earlier items");
+
+    // RWF cart checkout: 2*10000 + 1*15000 + max(2500, 1000) = 37500 RWF in ONE cashin.
+    const cartRwfRes = await app.request(
+      "/orders/cart",
+      json(buyerToken, {
+        items: [
+          { productId: bagRwf1, quantity: 2 },
+          { productId: bagRwf2, quantity: 1 },
+        ],
+        phoneNumber: "0788123456",
+        deliveryAddress: "KG 5 Ave",
+      }),
+      env,
+    );
+    assert(cartRwfRes.status === 200, `POST /orders/cart RWF failed with ${cartRwfRes.status}`);
+    const cartRwfBody = (await cartRwfRes.json()) as {
+      cartCheckoutId: string;
+      orders: Array<Order & { id: string }>;
+      total: number;
+    };
+    assert(cartRwfBody.orders.length === 2, "2 orders created for 2 bag lines");
+    assert(cartRwfBody.total === 37500, `cart total should deduplicate artisan shipping fee -> 37500, got ${cartRwfBody.total}`);
+    assert(paypackCashins.at(-1)!.amount === 37500, "single Paypack cashin sent for batch total");
+
+    const cartAck = await paypackWebhook({
+      ref: cartRwfBody.orders[0]!.paymentReference,
+      status: "successful",
+      kind: "CASHIN",
+      amount: 37500,
+    });
+    assert(cartAck.status === 200, `cart Paypack webhook failed with ${cartAck.status}`);
+    for (const o of cartRwfBody.orders) {
+      const settled = await getOrder(buyerToken, o.id);
+      assert(settled.order.escrowStatus === "held" && settled.order.productionStatus === "awaiting_delivery", "all batch orders settled together");
+    }
+
+    // ---- H11. Account profile PATCH /auth/me (name, isSeller, forbid isAdmin) -
+    const grantSelfAdmin = await app.request(
+      "/auth/me",
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${buyerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ isAdmin: true }),
+      },
+      env,
+    );
+    assert(grantSelfAdmin.status === 403, `self-granting isAdmin must return 403, got ${grantSelfAdmin.status}`);
+
+    const profilePatch = await app.request(
+      "/auth/me",
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${buyerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Buyer Studio", isSeller: true }),
+      },
+      env,
+    );
+    assert(profilePatch.status === 200, `PATCH /auth/me profile failed with ${profilePatch.status}`);
+    const patchedMe = (await profilePatch.json()) as { user: { name: string; isSeller: boolean; isAdmin: boolean } };
+    assert(patchedMe.user.name === "Buyer Studio", "updated name returned");
+    assert(patchedMe.user.isSeller === true, "isSeller persisted");
+    assert(patchedMe.user.isAdmin === false, "isAdmin stays false");
+
     console.log(
-      "ORDER TESTS PASSED (escrow lifecycle, paypack webhooks + signature, pesapal IPN, delivery release math, auto-refund, wallet withdraw, made-to-order deposit/final, customization, cancellation split, forfeiture, delivery instructions, saved address, pesapal retry)",
+      "ORDER TESTS PASSED (escrow lifecycle, paypack webhooks + signature + amount match, pesapal IPN + Worker URL + secret, delivery release math, auto-refund, wallet withdraw, made-to-order deposit/final, customization, cancellation split, forfeiture, delivery instructions, saved address, pesapal retry, RTS reservation/rollback, /orders/cart batch checkout, /auth/me profile)",
     );
   } finally {
     jwksServer.close();

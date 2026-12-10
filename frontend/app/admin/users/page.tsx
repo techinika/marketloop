@@ -9,25 +9,49 @@ import { buildPlatformReport } from "@/lib/reports";
 import type { AdminUserRow } from "@/types";
 import { EmptyState } from "@/components/ui/EmptyState";
 
+import { useSession } from "@/components/SessionContext";
+
 export default function AdminUsersPage() {
+  const { firebaseUser } = useSession();
   const [apiUsers, setApiUsers] = useState<AdminUserRow[] | undefined>(undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(firebaseUser));
+  const [retryTick, setRetryTick] = useState(0);
   const [search, setSearch] = useState("");
 
   useEffect(() => {
+    if (!firebaseUser) return;
     let cancelled = false;
     void adminListUsers()
       .then((data) => {
-        if (!cancelled) setApiUsers(data.users);
+        if (!cancelled) {
+          setLoadError(null);
+          setApiUsers(data.users);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setApiUsers(undefined);
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Could not load artisans & studios.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [firebaseUser, retryTick]);
 
-  const report = useMemo(() => buildPlatformReport({ period: "all", apiUsers }), [apiUsers]);
+  const handleRetry = () => {
+    setLoadError(null);
+    setLoading(true);
+    setRetryTick((n) => n + 1);
+  };
+
+  const report = useMemo(
+    () => buildPlatformReport({ period: "all", apiUsers, includeLocal: !firebaseUser }),
+    [apiUsers, firebaseUser],
+  );
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -56,7 +80,21 @@ export default function AdminUsersPage() {
         className="field w-full max-w-sm"
       />
 
-      {rows.length === 0 ? (
+      {loadError ? (
+        <div className="card space-y-3 border-danger/30 bg-danger-soft p-6 text-sm text-danger">
+          <p className="font-medium">Couldn&apos;t load studios</p>
+          <p>{loadError}</p>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="btn btn-secondary"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="skeleton h-64 w-full rounded-card" />
+      ) : rows.length === 0 ? (
         <EmptyState
           icon="users"
           title="No studios found"

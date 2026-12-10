@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { RESERVATION_HOLD_MS, refreshExpiredReservation } from "../lib/bids";
 import { firestoreFromEnv, type QueryFilter } from "../lib/firestore";
 import { httpError } from "../lib/http";
+import { deleteR2Keys, diffRemovedMediaKeys } from "../lib/media-cleanup";
 import { titleKeywords } from "../lib/title-keywords";
 import {
   asBoolean,
@@ -435,6 +436,14 @@ productRoutes.get("/", async (c) => {
     return httpError(c, 400, "priceMin cannot be greater than priceMax");
   }
 
+  const skuQuery = (q.sku ?? "").trim();
+  if (skuQuery.length > MAX_SKU) {
+    return httpError(c, 400, `sku must be at most ${MAX_SKU} characters`);
+  }
+  if (skuQuery && !SKU_RE.test(skuQuery)) {
+    return httpError(c, 400, "Invalid sku query");
+  }
+
   const filters: QueryFilter[] = [{ field: "status", op: "==", value: "active" }];
   if (category) filters.push({ field: "category", op: "==", value: category });
   if (currency) filters.push({ field: "priceCurrency", op: "==", value: currency });
@@ -447,6 +456,9 @@ productRoutes.get("/", async (c) => {
     filters.push({ field: "productType", op: "==", value: productType });
   }
   if (region) filters.push({ field: "region", op: "==", value: region });
+  if (skuQuery) {
+    filters.push({ field: "sku", op: "==", value: skuQuery });
+  }
   if (tags.length > 0) {
     filters.push({ field: "tags", op: "array-contains-any", value: tags });
   }
@@ -807,5 +819,31 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
   }
 
   const updated = await db.updateDoc<Product>(`${collections.products}/${id}`, updates);
+
+  // Clean up replaced or unreferenced R2 objects so deleted/updated media
+  // doesn't accumulate forever in storage.
+  if (updates.status === "removed") {
+    const existingOrders = await db.queryCollection<{ id: string }>(collections.orders, {
+      filters: [{ field: "productId", op: "==", value: id }],
+      limit: 1,
+    });
+    if (existingOrders.length === 0) {
+      await deleteR2Keys(c.env, [...(existing.images ?? []), existing.videoUrl], user.uid);
+    }
+  } else {
+    const removedKeys: string[] = [];
+    if (updates.images !== undefined) {
+      removedKeys.push(
+        ...diffRemovedMediaKeys(existing.images ?? [], updates.images, user.uid),
+      );
+    }
+    if (updates.videoUrl !== undefined && existing.videoUrl && existing.videoUrl !== updates.videoUrl) {
+      removedKeys.push(existing.videoUrl);
+    }
+    if (removedKeys.length > 0) {
+      await deleteR2Keys(c.env, removedKeys, user.uid);
+    }
+  }
+
   return c.json({ product: updated });
 });

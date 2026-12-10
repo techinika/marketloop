@@ -202,15 +202,44 @@ function SidebarLinks({ mode, userUid }: { mode: "seller" | "admin"; userUid: st
 
 function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
   const { toast } = useToast();
-  const { user, continueWithGoogle, openAuthSheet, upgradeRole } = useSession();
+  const {
+    user,
+    firebaseConfigured,
+    continueWithGoogle,
+    openAuthSheet,
+    upgradeRole,
+    signOut,
+  } = useSession();
   const [busy, setBusy] = useState(false);
 
   const handleGoogle = async () => {
     setBusy(true);
     try {
-      await continueWithGoogle(mode);
+      await continueWithGoogle(mode === "admin" && firebaseConfigured ? "buyer" : mode);
       toast({
-        title: mode === "admin" ? "Admin session ready" : "Seller Studio opened",
+        title: mode === "admin" ? "Signed in" : "Seller Studio opened",
+      });
+    } catch (err) {
+      toast({
+        title: "Sign in failed",
+        description: err instanceof Error ? err.message : "Try again.",
+        variant: "error",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivateSeller = async () => {
+    setBusy(true);
+    try {
+      await upgradeRole("seller");
+      toast({ title: "Seller Studio activated" });
+    } catch (err) {
+      toast({
+        title: "Activation failed",
+        description: err instanceof Error ? err.message : "Try again.",
+        variant: "error",
       });
     } finally {
       setBusy(false);
@@ -236,14 +265,18 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
           </p>
           <h1 className="heading mt-2 text-2xl text-foreground sm:text-3xl">
             {mode === "admin"
-              ? "Authorize Admin Console"
+              ? user && firebaseConfigured
+                ? "Administrator access required"
+                : "Authorize Admin Console"
               : user
                 ? "Open your Seller Studio"
                 : "Sign in to Seller Studio"}
           </h1>
           <p className="mt-2 text-sm leading-6 text-secondary">
             {mode === "admin"
-              ? "Access whole-platform sales reports, escrow settlements, artisan studios, and identity reviews."
+              ? user && firebaseConfigured
+                ? "This account does not have administrator permissions. Sign in with an authorized administrator account."
+                : "Access whole-platform sales reports, escrow settlements, artisan studios, and identity reviews."
               : "View net earnings, manage stock, publish crafts, and track buyer orders in one calm workspace."}
           </p>
 
@@ -253,23 +286,29 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
                 <div className="rounded-xl border border-border bg-background px-4 py-3 text-xs text-secondary">
                   Signed in as <span className="font-semibold text-foreground">{user.name}</span> ({user.email})
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    upgradeRole("admin");
-                    toast({ title: "Super Admin authorized" });
-                  }}
-                  className="btn btn-primary min-h-[48px] w-full"
-                >
-                  Authorize Super Admin access
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openAuthSheet("admin")}
-                  className="btn btn-secondary min-h-[44px] w-full"
-                >
-                  Switch account
-                </button>
+                {!firebaseConfigured ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void upgradeRole("admin");
+                      toast({ title: "Super Admin preview authorized" });
+                    }}
+                    className="btn btn-primary min-h-[48px] w-full"
+                  >
+                    Authorize Admin Preview
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void signOut()}
+                    className="btn btn-primary min-h-[48px] w-full"
+                  >
+                    Sign out &amp; switch account
+                  </button>
+                )}
+                <Link href="/" className="btn btn-secondary min-h-[44px] w-full">
+                  Return to storefront
+                </Link>
               </>
             ) : mode === "seller" && user && !user.isSeller ? (
               <>
@@ -278,13 +317,11 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    upgradeRole("seller");
-                    toast({ title: "Seller Studio activated" });
-                  }}
+                  disabled={busy}
+                  onClick={() => void handleActivateSeller()}
                   className="btn btn-primary min-h-[48px] w-full"
                 >
-                  Activate Artisan Studio
+                  {busy ? "Activating..." : "Activate Artisan Studio"}
                 </button>
                 <Link href="/orders" className="btn btn-secondary min-h-[44px] w-full">
                   View my buyer orders
@@ -298,15 +335,17 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
                   disabled={busy}
                   className="btn btn-primary min-h-[48px] w-full"
                 >
-                  {busy ? "Authorizing..." : "Continue with Google"}
+                  {busy ? "Signing in..." : "Continue with Google"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => openAuthSheet(mode)}
-                  className="btn btn-secondary min-h-[44px] w-full"
-                >
-                  Sign in with phone or email
-                </button>
+                {!firebaseConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => openAuthSheet(mode)}
+                    className="btn btn-secondary min-h-[44px] w-full"
+                  >
+                    Sign in with phone or email
+                  </button>
+                )}
               </>
             )}
           </div>

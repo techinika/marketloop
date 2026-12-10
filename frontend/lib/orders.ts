@@ -39,6 +39,35 @@ export async function createOrder(
 }
 
 /**
+ * POST /orders/cart — checks out 1-20 bag items (single currency) in one
+ * Paypack or Pesapal charge, creating one escrow Order per item linked by
+ * `cartCheckoutId`.
+ */
+export async function createCartOrder(opts: {
+  items: Array<{ productId: string; quantity: number }>;
+  phoneNumber?: string;
+  deliveryAddress?: string;
+  deliveryInstructions?: string;
+}): Promise<{
+  cartCheckoutId: string;
+  orders: Order[];
+  primaryOrder: Order;
+  total: number;
+  currency: "USD" | "RWF";
+  redirectUrl?: string;
+}> {
+  return apiFetch("/orders/cart", {
+    method: "POST",
+    body: JSON.stringify({
+      items: opts.items,
+      ...(opts.phoneNumber ? { phoneNumber: opts.phoneNumber } : {}),
+      ...(opts.deliveryAddress ? { deliveryAddress: opts.deliveryAddress } : {}),
+      ...(opts.deliveryInstructions ? { deliveryInstructions: opts.deliveryInstructions } : {}),
+    }),
+  });
+}
+
+/**
  * POST /orders/:id/mark-ready — the artisan finished the piece. Deposit
  * orders move to "awaiting_final_payment" so the buyer can pay the balance;
  * prepaid orders move straight to "awaiting_delivery".

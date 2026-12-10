@@ -29,6 +29,7 @@ export default function AdminVerificationsPage() {
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [busyUid, setBusyUid] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,8 +39,10 @@ export default function AdminVerificationsPage() {
       try {
         const data = await adminListPendingVerifications();
         if (!cancelled) setRows(data.verifications);
-      } catch {
-        if (!cancelled) setRows([]);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Could not load pending verifications.");
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -48,7 +51,7 @@ export default function AdminVerificationsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [retryTick]);
 
   const handleApprove = async (uid: string) => {
     setBusyUid(uid);
@@ -87,7 +90,17 @@ export default function AdminVerificationsPage() {
       </div>
 
       {error ? (
-        <p className="mt-8 text-sm text-danger">{error}</p>
+        <div className="card mt-6 space-y-3 border-danger/30 bg-danger-soft p-6 text-sm text-danger">
+          <p className="font-medium">Couldn&apos;t load verifications</p>
+          <p>{error}</p>
+          <button
+            type="button"
+            onClick={() => setRetryTick((n) => n + 1)}
+            className="btn btn-secondary"
+          >
+            Retry
+          </button>
+        </div>
       ) : loading ? (
         <div className="mt-6">
           <TableSkeleton rows={4} columns={5} />
@@ -138,7 +151,9 @@ export default function AdminVerificationsPage() {
                   </td>
                   <td className="px-4 py-3">
                     <p className="text-muted">{row.phone ?? "—"}</p>
-                    {row.phoneVerified && <span className="badge badge-success mt-1">Phone verified</span>}
+                    {row.phoneVerified && (
+                      <p className="mt-0.5 text-xs font-medium text-success">Phone verified</p>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     {row.documentUrl ? (

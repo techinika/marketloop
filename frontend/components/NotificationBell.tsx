@@ -65,6 +65,7 @@ function BellIcon() {
 export function NotificationBell() {
   const { user, firebaseUser } = useSession();
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -92,14 +93,16 @@ export function NotificationBell() {
   const refresh = useCallback(async () => {
     if (!user) return;
     if (!firebaseUser) {
+      setLoadError(null);
       setNotifications(loadLocalNotifications());
       return;
     }
     try {
       const data = await fetchNotifications();
+      setLoadError(null);
       setNotifications(data.notifications);
-    } catch {
-      setNotifications(loadLocalNotifications());
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load notifications");
     }
   }, [user, firebaseUser, loadLocalNotifications]);
 
@@ -225,7 +228,18 @@ export function NotificationBell() {
             )}
           </div>
 
-          {notifications.length === 0 ? (
+          {loadError ? (
+            <div className="space-y-2 px-4 py-6 text-center text-xs">
+              <p className="font-medium text-danger">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                className="btn btn-secondary min-h-[34px] px-3 text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          ) : notifications.length === 0 ? (
             <div className="flex flex-col items-center px-6 py-8 text-center">
               <span className="flex size-11 items-center justify-center rounded-full bg-surface-muted text-muted">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="size-6" aria-hidden="true">

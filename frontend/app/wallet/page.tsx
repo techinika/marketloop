@@ -12,10 +12,10 @@ import { useToast } from "@/components/ui/Toast";
 
 const PHONE_RE = /^\+?\d{9,15}$/;
 
-const TYPE_BADGE: Record<string, { label: string; cls: string }> = {
-  credit: { label: "Sale", cls: "badge-success" },
-  debit: { label: "Withdrawal", cls: "badge-neutral" },
-  refund: { label: "Refund", cls: "badge-warning" },
+const TYPE_META: Record<string, { label: string; cls: string }> = {
+  credit: { label: "Sale", cls: "text-success" },
+  debit: { label: "Withdrawal", cls: "text-secondary" },
+  refund: { label: "Refund", cls: "text-warning" },
 };
 
 function formatDate(iso: string): string {
@@ -32,6 +32,7 @@ export default function WalletPage() {
   const { toast } = useToast();
   const { user, firebaseUser } = useSession();
   const [data, setData] = useState<WalletResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [phone, setPhone] = useState("");
@@ -42,7 +43,7 @@ export default function WalletPage() {
     return {
       walletBalance: report.releasedEarningsRwf,
       transactions: report.orders.slice(0, 6).map((o) => ({
-        id: o.id,
+        id: `${o.id}-${o.productId}`,
         userId: user?.uid ?? "local-studio",
         orderId: o.id,
         type: "credit" as const,
@@ -53,26 +54,40 @@ export default function WalletPage() {
     };
   }, [user?.uid]);
 
+  const [retryTick, setRetryTick] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
-    const run = async () => {
-      if (!firebaseUser) {
+    if (!firebaseUser) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        setLoadError(null);
         setData(fallbackWallet);
-        return;
-      }
-      setError(null);
-      try {
-        const wallet = await fetchWallet();
-        if (!cancelled) setData(wallet);
-      } catch {
-        if (!cancelled) setData(fallbackWallet);
-      }
-    };
-    void run();
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void fetchWallet()
+      .then((wallet) => {
+        if (cancelled) return;
+        setLoadError(null);
+        setData(wallet);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : "Could not load your wallet balance.");
+      });
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser, fallbackWallet]);
+  }, [firebaseUser, fallbackWallet, retryTick]);
+
+  const handleRetryWallet = () => {
+    setLoadError(null);
+    setData(null);
+    setRetryTick((n) => n + 1);
+  };
 
   const primaryCurrency = data?.transactions[0]?.currency ?? "RWF";
   const hasMixedCurrencies =
@@ -155,7 +170,15 @@ export default function WalletPage() {
         </p>
       </div>
 
-      {data === null ? (
+      {loadError ? (
+        <div className="card space-y-3 border-danger/30 bg-danger-soft p-6 text-sm text-danger">
+          <p className="font-medium">Couldn&apos;t load wallet</p>
+          <p>{loadError}</p>
+          <button type="button" onClick={handleRetryWallet} className="btn btn-secondary">
+            Retry
+          </button>
+        </div>
+      ) : data === null ? (
         <div className="grid gap-6 sm:grid-cols-[1.2fr_1fr]">
           <div className="skeleton h-64 w-full rounded-card" />
           <div className="skeleton h-64 w-full rounded-card" />
@@ -164,7 +187,7 @@ export default function WalletPage() {
         <div className="grid gap-6 sm:grid-cols-[1.2fr_1fr]">
           <div className="card p-6">
             <p className="text-sm text-muted">Available balance</p>
-            <p className="mt-2 text-4xl font-semibold tracking-tight text-foreground">
+            <p className="tabular-nums-price mt-2 text-4xl font-semibold tracking-tight text-foreground">
               {formatPrice(data.walletBalance, primaryCurrency)}
             </p>
             {hasMixedCurrencies && (
@@ -223,19 +246,21 @@ export default function WalletPage() {
             ) : (
               <ul className="mt-4 flex flex-col divide-y divide-border">
                 {data.transactions.map((tx) => {
-                  const meta = TYPE_BADGE[tx.type] ?? { label: tx.type, cls: "badge-neutral" };
+                  const meta = TYPE_META[tx.type] ?? { label: tx.type, cls: "text-secondary" };
                   return (
                     <li
-                      key={tx.createdAt + tx.type + tx.amount}
+                      key={tx.id}
                       className="flex items-center justify-between gap-3 py-3"
                     >
                       <div className="min-w-0">
-                        <span className={cn("badge", meta.cls)}>{meta.label}</span>
-                        <p className="mt-1 text-xs text-muted">{formatDate(tx.createdAt)}</p>
+                        <span className={cn("text-xs font-semibold uppercase tracking-wide", meta.cls)}>
+                          {meta.label}
+                        </span>
+                        <p className="mt-0.5 text-xs text-muted">{formatDate(tx.createdAt)}</p>
                       </div>
                       <span
                         className={cn(
-                          "text-sm font-semibold",
+                          "tabular-nums-price text-sm font-semibold",
                           tx.type === "credit" ? "text-success" : "text-foreground",
                         )}
                       >

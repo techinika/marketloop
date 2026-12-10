@@ -21,6 +21,7 @@ import { DocumentModal } from "@/components/documents/DocumentModal";
 import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import { AdminReportSheet } from "@/components/documents/AdminReportDocument";
 import type { AdminOrderRow, AdminStats, AdminUserRow } from "@/types";
+import { useSession } from "@/components/SessionContext";
 import { cn } from "@/lib/cn";
 import { useToast } from "@/components/ui/Toast";
 
@@ -57,6 +58,7 @@ function escrowText(status: string): { label: string; cls: string } {
 
 export default function AdminOverviewPage() {
   const { toast } = useToast();
+  const { firebaseUser } = useSession();
   const [period, setPeriod] = useState<ReportPeriod>("30d");
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("all");
   const [search, setSearch] = useState("");
@@ -65,35 +67,53 @@ export default function AdminOverviewPage() {
   const [apiStats, setApiStats] = useState<AdminStats | null>(null);
   const [apiOrders, setApiOrders] = useState<AdminOrderRow[] | undefined>(undefined);
   const [apiUsers, setApiUsers] = useState<AdminUserRow[] | undefined>(undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(firebaseUser));
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
+    if (!firebaseUser) return;
     let cancelled = false;
     void Promise.all([
-      adminFetchStats().catch(() => null),
-      adminListOrders().then((r) => r.orders).catch(() => undefined),
-      adminListUsers().then((r) => r.users).catch(() => undefined),
-    ]).then(([statsData, ordersData, usersData]) => {
-      if (cancelled) return;
-      setApiStats(statsData);
-      setApiOrders(ordersData);
-      setApiUsers(usersData);
-    });
+      adminFetchStats(),
+      adminListOrders().then((r) => r.orders),
+      adminListUsers().then((r) => r.users),
+    ])
+      .then(([statsData, ordersData, usersData]) => {
+        if (cancelled) return;
+        setLoadError(null);
+        setApiStats(statsData);
+        setApiOrders(ordersData);
+        setApiUsers(usersData);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : "Could not load platform reports.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [firebaseUser, refreshTick]);
+
+  const handleRetry = () => {
+    setLoadError(null);
+    setLoading(true);
+    setRefreshTick((n) => n + 1);
+  };
 
   const report = useMemo(() => {
-    void refreshTick;
     return buildPlatformReport({
       period,
       apiStats,
       apiOrders,
       apiUsers,
+      includeLocal: !firebaseUser,
     });
-  }, [period, apiStats, apiOrders, apiUsers, refreshTick]);
+  }, [period, apiStats, apiOrders, apiUsers, firebaseUser]);
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -165,6 +185,27 @@ export default function AdminOverviewPage() {
           </button>
         </div>
       </div>
+
+      {loadError ? (
+        <div className="card space-y-3 border-danger/30 bg-danger-soft p-6 text-sm text-danger">
+          <p className="font-medium">Couldn&apos;t load platform reports</p>
+          <p>{loadError}</p>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="btn btn-secondary"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="skeleton h-28 w-full rounded-card" />
+          <div className="skeleton h-28 w-full rounded-card" />
+          <div className="skeleton h-28 w-full rounded-card" />
+          <div className="skeleton h-28 w-full rounded-card" />
+        </div>
+      ) : null}
 
       {/* 4-Column Platform KPI Strip */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">

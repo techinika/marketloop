@@ -541,13 +541,15 @@ export class FirestoreClient {
     data: Partial<T>,
     updateTime: string,
   ): Promise<WithId<T> | null> {
+    const fieldPaths = Object.keys(data);
     const committed = await this.commit([
       {
         update: {
           name: `${this.root}/${path}`,
           fields: encodeFields(data as Record<string, unknown>),
-          currentDocument: { updateTime },
         },
+        ...(fieldPaths.length > 0 ? { updateMask: { fieldPaths } } : {}),
+        currentDocument: { updateTime },
       },
     ]);
     if (!committed) return null;
@@ -573,13 +575,15 @@ export class FirestoreClient {
     createDocumentId: string,
     increments?: Array<{ path: string; field: string; delta: number }>,
   ): Promise<WithId<T> | null> {
+    const fieldPaths = Object.keys(data);
     const writes = [
       {
         update: {
           name: `${this.root}/${path}`,
           fields: encodeFields(data),
-          currentDocument: { updateTime },
         },
+        ...(fieldPaths.length > 0 ? { updateMask: { fieldPaths } } : {}),
+        currentDocument: { updateTime },
       },
       {
         create: {

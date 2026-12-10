@@ -64,8 +64,9 @@ export async function acceptBidAndReserve(
         update: {
           name: `${root}/${collections.bids}/${bid.id}`,
           fields: { status: { stringValue: "accepted" }, updatedAt: { stringValue: updatedAt } },
-          currentDocument: { updateTime: bidSnap.updateTime },
         },
+        updateMask: { fieldPaths: ["status", "updatedAt"] },
+        currentDocument: { updateTime: bidSnap.updateTime },
       },
       {
         update: {
@@ -78,8 +79,18 @@ export async function acceptBidAndReserve(
             reservedCurrency: { stringValue: bid.currency },
             updatedAt: { stringValue: updatedAt },
           },
-          currentDocument: { updateTime: productSnap.updateTime },
         },
+        updateMask: {
+          fieldPaths: [
+            "status",
+            "reservedBy",
+            "reservedUntil",
+            "reservedAmount",
+            "reservedCurrency",
+            "updatedAt",
+          ],
+        },
+        currentDocument: { updateTime: productSnap.updateTime },
       },
     ];
 

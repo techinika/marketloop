@@ -42,35 +42,55 @@ function statusClass(status: string): string {
   return "text-warning";
 }
 
+import { useSession } from "@/components/SessionContext";
+
 export default function AdminOrdersPage() {
   const { toast } = useToast();
+  const { firebaseUser } = useSession();
   const [apiRows, setApiRows] = useState<AdminOrderRow[] | undefined>(undefined);
   const [status, setStatus] = useState<EscrowStatus | "">("");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(firebaseUser));
   const [refreshTick, setRefreshTick] = useState(0);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
+    if (!firebaseUser) return;
     let cancelled = false;
     void adminListOrders(status || undefined)
       .then((data) => {
-        if (!cancelled) setApiRows(data.orders);
+        if (!cancelled) {
+          setLoadError(null);
+          setApiRows(data.orders);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setApiRows(undefined);
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Could not load platform orders.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [status]);
+  }, [status, firebaseUser, refreshTick]);
+
+  const handleRetry = () => {
+    setLoadError(null);
+    setLoading(true);
+    setRefreshTick((n) => n + 1);
+  };
 
   const report = useMemo(() => {
-    void refreshTick;
     return buildPlatformReport({
       period: "all",
       apiOrders: apiRows,
+      includeLocal: !firebaseUser,
     });
-  }, [apiRows, refreshTick]);
+  }, [apiRows, firebaseUser]);
 
   const rows = useMemo(() => {
     if (!status) return report.orders;
@@ -129,7 +149,21 @@ export default function AdminOrdersPage() {
         </select>
       </div>
 
-      {rows.length === 0 ? (
+      {loadError ? (
+        <div className="card space-y-3 border-danger/30 bg-danger-soft p-6 text-sm text-danger">
+          <p className="font-medium">Couldn&apos;t load orders</p>
+          <p>{loadError}</p>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="btn btn-secondary"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="skeleton h-64 w-full rounded-card" />
+      ) : rows.length === 0 ? (
         <EmptyState
           icon="search"
           title="No orders match this filter"

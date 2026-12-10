@@ -13,6 +13,7 @@ export function AuthSheet() {
   const { toast } = useToast();
   const {
     user,
+    firebaseConfigured,
     authSheetOpen,
     authIntent,
     closeAuthSheet,
@@ -22,7 +23,9 @@ export function AuthSheet() {
     signOut,
   } = useSession();
 
-  const [role, setRole] = useState<UserRole>(authIntent);
+  const [role, setRole] = useState<UserRole>(
+    firebaseConfigured && authIntent === "admin" ? "buyer" : authIntent,
+  );
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [busy, setBusy] = useState(false);
@@ -30,9 +33,9 @@ export function AuthSheet() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- align role selection with caller intent
-    setRole(authIntent);
+    setRole(firebaseConfigured && authIntent === "admin" ? "buyer" : authIntent);
     setError(null);
-  }, [authIntent, authSheetOpen]);
+  }, [authIntent, authSheetOpen, firebaseConfigured]);
 
   useEffect(() => {
     if (!authSheetOpen) return;
@@ -52,7 +55,7 @@ export function AuthSheet() {
       await continueWithGoogle(role);
       toast({ title: "Signed in", description: "Welcome to Handi." });
       if (role === "seller") router.push("/dashboard");
-      if (role === "admin") router.push("/admin");
+      if (!firebaseConfigured && role === "admin") router.push("/admin");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in with Google.");
     } finally {
@@ -76,6 +79,32 @@ export function AuthSheet() {
     if (role === "seller") router.push("/dashboard");
     if (role === "admin") router.push("/admin");
   };
+
+  const handleActivateSeller = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await upgradeRole("seller");
+      closeAuthSheet();
+      router.push("/sell/new");
+      toast({ title: "Artisan Studio activated" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not activate Artisan Studio.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const roleChoices: Array<{ id: UserRole; label: string }> = firebaseConfigured
+    ? [
+        { id: "buyer", label: "Buyer" },
+        { id: "seller", label: "Artisan" },
+      ]
+    : [
+        { id: "buyer", label: "Buyer" },
+        { id: "seller", label: "Artisan" },
+        { id: "admin", label: "Admin" },
+      ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
@@ -114,7 +143,7 @@ export function AuthSheet() {
                   <p className="truncate text-base font-semibold text-foreground">{user.name}</p>
                   <p className="truncate text-xs text-muted">
                     {user.phone || user.email} ·{" "}
-                    {user.isAdmin ? "Super Admin" : user.role === "seller" ? "Artisan Studio" : "Buyer"}
+                    {user.isAdmin ? "Super Admin" : user.isSeller ? "Artisan Studio" : "Buyer"}
                   </p>
                 </div>
               </div>
@@ -129,6 +158,14 @@ export function AuthSheet() {
             </div>
 
             <nav className="grid gap-1.5" aria-label="Account shortcuts">
+              <Link
+                href="/account"
+                onClick={closeAuthSheet}
+                className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-medium text-foreground hover:bg-surface-muted"
+              >
+                <span>Account &amp; Verification</span>
+                <span className="text-muted">→</span>
+              </Link>
               <Link
                 href="/orders"
                 onClick={closeAuthSheet}
@@ -167,15 +204,11 @@ export function AuthSheet() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    upgradeRole("seller");
-                    closeAuthSheet();
-                    router.push("/sell/new");
-                    toast({ title: "Artisan Studio activated" });
-                  }}
-                  className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-left text-sm font-medium text-foreground hover:bg-surface-muted"
+                  disabled={busy}
+                  onClick={() => void handleActivateSeller()}
+                  className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-left text-sm font-medium text-foreground hover:bg-surface-muted disabled:opacity-50"
                 >
-                  <span>Start Selling Crafts</span>
+                  <span>{busy ? "Activating studio..." : "Start Selling Crafts"}</span>
                   <span className="text-muted">→</span>
                 </button>
               )}
@@ -188,22 +221,24 @@ export function AuthSheet() {
                   <span>Super Admin Console</span>
                   <span>→</span>
                 </Link>
-              ) : (
+              ) : !firebaseConfigured ? (
                 <button
                   type="button"
                   onClick={() => {
-                    upgradeRole("admin");
+                    void upgradeRole("admin");
                     closeAuthSheet();
                     router.push("/admin");
-                    toast({ title: "Admin access enabled" });
+                    toast({ title: "Admin preview enabled" });
                   }}
                   className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-left text-xs font-medium text-muted hover:bg-surface-muted hover:text-foreground"
                 >
-                  <span>Switch to Super Admin Console</span>
+                  <span>Preview Super Admin Console</span>
                   <span>→</span>
                 </button>
-              )}
+              ) : null}
             </nav>
+
+            {error && <p className="text-xs text-danger">{error}</p>}
 
             <div className="border-t border-border pt-3">
               <button
@@ -227,7 +262,9 @@ export function AuthSheet() {
                       : "Sign in to Handi"}
                 </h2>
                 <p className="mt-1 text-xs text-muted">
-                  One tap with Google, or enter your phone or email.
+                  {firebaseConfigured
+                    ? "Sign in with Google to buy, sell, and manage escrow orders."
+                    : "One tap with Google, or enter your phone or email."}
                 </p>
               </div>
               <button
@@ -241,14 +278,13 @@ export function AuthSheet() {
             </div>
 
             {/* Role switch */}
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-muted p-1">
-              {(
-                [
-                  { id: "buyer", label: "Buyer" },
-                  { id: "seller", label: "Artisan" },
-                  { id: "admin", label: "Admin" },
-                ] as const
-              ).map((item) => (
+            <div
+              className={cn(
+                "grid gap-1 rounded-xl border border-border bg-surface-muted p-1",
+                roleChoices.length === 2 ? "grid-cols-2" : "grid-cols-3",
+              )}
+            >
+              {roleChoices.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -274,44 +310,49 @@ export function AuthSheet() {
               {busy ? "Signing in..." : "Continue with Google"}
             </button>
 
-            <div className="relative flex items-center py-1">
-              <div className="flex-1 border-t border-border" />
-              <span className="px-3 text-xs text-muted">or quick sign in</span>
-              <div className="flex-1 border-t border-border" />
-            </div>
+            {error && <p className="text-xs text-danger">{error}</p>}
 
-            <form onSubmit={handleInstantSubmit} className="space-y-3">
-              <div>
-                <label className="field-label" htmlFor="auth-name">
-                  Your name
-                </label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Aline Mukamana"
-                  className="field w-full"
-                />
-              </div>
-              <div>
-                <label className="field-label" htmlFor="auth-contact">
-                  Phone or email
-                </label>
-                <input
-                  id="auth-contact"
-                  type="text"
-                  value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                  placeholder="0788 123 456 or you@example.com"
-                  className="field w-full"
-                />
-              </div>
-              {error && <p className="text-xs text-danger">{error}</p>}
-              <button type="submit" className="btn btn-secondary min-h-[44px] w-full">
-                Continue
-              </button>
-            </form>
+            {!firebaseConfigured && (
+              <>
+                <div className="relative flex items-center py-1">
+                  <div className="flex-1 border-t border-border" />
+                  <span className="px-3 text-xs text-muted">or quick sign in</span>
+                  <div className="flex-1 border-t border-border" />
+                </div>
+
+                <form onSubmit={handleInstantSubmit} className="space-y-3">
+                  <div>
+                    <label className="field-label" htmlFor="auth-name">
+                      Your name
+                    </label>
+                    <input
+                      id="auth-name"
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Aline Mukamana"
+                      className="field w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="auth-contact">
+                      Phone or email
+                    </label>
+                    <input
+                      id="auth-contact"
+                      type="text"
+                      value={contact}
+                      onChange={(e) => setContact(e.target.value)}
+                      placeholder="0788 123 456 or you@example.com"
+                      className="field w-full"
+                    />
+                  </div>
+                  <button type="submit" className="btn btn-secondary min-h-[44px] w-full">
+                    Continue
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         )}
       </div>

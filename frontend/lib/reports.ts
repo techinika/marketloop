@@ -343,11 +343,13 @@ export function buildPlatformReport(opts: {
   apiStats?: AdminStats | null;
   apiOrders?: AdminOrderRow[];
   apiUsers?: AdminUserRow[];
+  includeLocal?: boolean;
 } = {}): PlatformReport {
   const period = opts.period ?? "30d";
+  const includeLocal = opts.includeLocal ?? true;
   const nowMs = Date.now();
-  const catalog = getLocalListings().filter((p) => p.status !== "removed");
-  const localOrders = localOrdersToRecords(getLocalOrders(), catalog);
+  const catalog = includeLocal ? getLocalListings().filter((p) => p.status !== "removed") : [];
+  const localOrders = includeLocal ? localOrdersToRecords(getLocalOrders(), catalog) : [];
 
   const usersByUid = new Map((opts.apiUsers ?? []).map((u) => [u.uid, u]));
 
