@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
-import { ProductCard } from "@/components/ExploreFeed";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { ArtisanPortfolioBrowser } from "@/components/ArtisanPortfolioClient";
 import { RichText } from "@/components/ui/RichText";
+import { SafeImage } from "@/components/ui/SafeImage";
 import {
   getLocalListings,
   getLocalStorefrontProfile,
@@ -26,15 +26,18 @@ export function LocalStorefrontBanner({ uid }: { uid: string }) {
   if (!profile) return null;
 
   return (
-    <div className="mt-3 space-y-2">
+    <div className="mt-4 space-y-3">
       <div className="flex items-center gap-3">
         {profile.logoUrl && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={mediaUrl(profile.logoUrl)}
-            alt={profile.storeName || "Studio logo"}
-            className="size-10 shrink-0 rounded-xl border border-border object-cover"
-          />
+          <div className="relative size-11 shrink-0 overflow-hidden rounded-xl border border-border bg-surface-muted">
+            <SafeImage
+              src={mediaUrl(profile.logoUrl)}
+              alt={profile.storeName || "Studio logo"}
+              fill
+              sizes="44px"
+              className="object-cover"
+            />
+          </div>
         )}
         {(profile.storeName || profile.storeRegion || profile.artisanName) && (
           <p className="text-xs font-medium text-accent-strong">
@@ -58,7 +61,7 @@ export function LocalStorefrontBanner({ uid }: { uid: string }) {
             <Link
               key={specialty}
               href={`/explore?category=${encodeURIComponent(specialty)}`}
-              className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
+              className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"
             >
               {specialty}
             </Link>
@@ -91,27 +94,11 @@ export function LocalStorefrontListings({
   const seen = new Set(initialProducts.map((p) => p.id));
   const merged = [...localProducts.filter((p) => !seen.has(p.id)), ...initialProducts];
 
-  if (merged.length === 0) {
-    return (
-      <div className="mt-8">
-        <EmptyState
-          icon="package"
-          title="No pieces on display yet"
-          description={`${artisanName} hasn't published an active listing yet — check back soon.`}
-        >
-          <Link href="/explore" className="btn btn-secondary">
-            Discover other artisans
-          </Link>
-        </EmptyState>
-      </div>
-    );
-  }
-
   return (
-    <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-      {merged.map((product) => (
-        <ProductCard key={product.id} product={product} />
-      ))}
-    </div>
+    <ArtisanPortfolioBrowser
+      uid={uid}
+      products={merged}
+      artisanName={artisanName}
+    />
   );
 }

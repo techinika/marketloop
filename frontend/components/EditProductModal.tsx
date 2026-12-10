@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { useToast } from "@/components/ui/Toast";
@@ -14,6 +15,18 @@ import {
   type DeliveryFeePayer,
   type Product,
 } from "@/types";
+
+const SKU_RE = /^[A-Za-z0-9._/-]+$/;
+
+function generateSkuCode(category: string): string {
+  const prefix =
+    category
+      .replace(/[^A-Za-z]/g, "")
+      .slice(0, 3)
+      .toUpperCase() || "ART";
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `HND-${prefix}-${suffix}`;
+}
 
 export function EditProductModal({
   product,
@@ -44,9 +57,11 @@ function EditProductModalInner({
   onClose: () => void;
   onSaved: (updated: Product) => void;
 }) {
+  const router = useRouter();
   const { toast } = useToast();
 
   const [title, setTitle] = useState(product.title);
+  const [sku, setSku] = useState(product.sku ?? "");
   const [description, setDescription] = useState(product.description ?? "");
   const [category, setCategory] = useState<string>(product.category || CATEGORIES[0]);
   const [region, setRegion] = useState(product.region ?? "");
@@ -81,6 +96,11 @@ function EditProductModalInner({
     const parsedStock = Math.max(0, Math.round(Number(quantityAvailable) || 0));
     const parsedDays = Math.max(1, Math.min(365, Math.round(Number(productionTimeDays) || 7)));
 
+    const cleanSku = sku.trim();
+    if (cleanSku && (cleanSku.length > 64 || !SKU_RE.test(cleanSku))) {
+      setError("SKU / barcode can only contain letters, numbers, '.', '-', '_', or '/' (max 64 characters).");
+      return;
+    }
     if (!title.trim()) {
       setError("Please enter a title for your craft.");
       return;
@@ -104,6 +124,7 @@ function EditProductModalInner({
     try {
       const patch = {
         title: title.trim(),
+        sku: cleanSku || null,
         description: sanitizeDescription(description),
         category,
         region: region.trim() || null,
@@ -122,6 +143,7 @@ function EditProductModalInner({
       }
       toast({ title: "Listing updated", description: updated.title });
       onSaved(updated);
+      router.refresh();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save changes.");
@@ -213,6 +235,29 @@ function EditProductModalInner({
                 className="field w-full"
               />
             </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className="field-label mb-0" htmlFor="edit-sku">
+                SKU / Barcode (optional)
+              </label>
+              <button
+                type="button"
+                onClick={() => setSku(generateSkuCode(category))}
+                className="text-xs font-medium text-accent hover:underline"
+              >
+                Auto-generate SKU
+              </button>
+            </div>
+            <input
+              id="edit-sku"
+              value={sku}
+              onChange={(e) => setSku(e.target.value)}
+              maxLength={64}
+              placeholder="e.g. HND-POT-8841"
+              className="field mt-1.5 w-full font-mono text-sm"
+            />
           </div>
 
           <div>

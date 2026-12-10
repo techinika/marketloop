@@ -2,11 +2,10 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { stripHtml } from "@/lib/html";
 import { useSession } from "@/components/SessionContext";
 import {
@@ -37,6 +36,7 @@ import { cn } from "@/lib/cn";
 import { EditProductModal } from "@/components/EditProductModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RichText } from "@/components/ui/RichText";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { useToast } from "@/components/ui/Toast";
 
 const RevenueBarChart = dynamic(
@@ -177,7 +177,8 @@ function DashboardInner() {
     return report.products.filter(
       (p) =>
         p.title.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q),
+        p.category.toLowerCase().includes(q) ||
+        (p.sku ?? "").toLowerCase().includes(q),
     );
   }, [report.products, productSearch]);
 
@@ -307,12 +308,20 @@ function DashboardInner() {
             <button
               type="button"
               onClick={() => downloadOrdersCsv(`handi-seller-sales-${period}.csv`, report.orders)}
-              className="btn btn-secondary min-h-[42px] px-4 text-sm"
+              className="btn btn-secondary min-h-[42px] px-4 text-sm whitespace-nowrap"
             >
               Export CSV
             </button>
           )}
-          <Link href="/sell/new" className="btn btn-primary min-h-[42px] px-4 text-sm">
+          {tab !== "purchases" && (
+            <Link
+              href={`/artisan/${user?.uid ?? "local-studio"}`}
+              className="btn btn-secondary min-h-[42px] px-4 text-sm whitespace-nowrap"
+            >
+              Public portfolio →
+            </Link>
+          )}
+          <Link href="/sell/new" className="btn btn-primary min-h-[42px] px-4 text-sm whitespace-nowrap">
             + Add craft
           </Link>
         </div>
@@ -637,10 +646,10 @@ function DashboardInner() {
               type="search"
               value={productSearch}
               onChange={(e) => setProductSearch(e.target.value)}
-              placeholder="Search your products by title or category..."
+              placeholder="Search your crafts by title, category, or SKU..."
               className="field w-full sm:max-w-sm"
             />
-            <span className="text-xs text-muted">
+            <span className="tabular-nums-price text-xs text-muted">
               {filteredProducts.length} {filteredProducts.length === 1 ? "craft" : "crafts"}
             </span>
           </div>
@@ -665,18 +674,15 @@ function DashboardInner() {
                   return (
                     <li key={`mp-card-${p.id}`} className="card space-y-3 p-4">
                       <div className="flex items-start gap-3">
-                        {thumb ? (
-                          <Image
+                        <div className="relative h-12 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-muted">
+                          <SafeImage
                             src={thumb}
                             alt={p.title}
-                            width={56}
-                            height={44}
-                            unoptimized={isInlineMedia(thumb)}
-                            className="h-12 w-14 shrink-0 rounded-lg border border-border object-cover"
+                            fill
+                            sizes="56px"
+                            className="object-cover"
                           />
-                        ) : (
-                          <div className="h-12 w-14 shrink-0 rounded-lg bg-surface-muted" />
-                        )}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <Link
                             href={`/product/${p.id}`}
@@ -688,6 +694,11 @@ function DashboardInner() {
                             {p.category}
                             {p.region ? ` · ${p.region}` : ""}
                           </p>
+                          {p.sku && (
+                            <p className="mt-0.5 font-mono text-[11px] uppercase text-secondary">
+                              SKU {p.sku}
+                            </p>
+                          )}
                           <p className="tabular-nums-price mt-1 text-xs font-medium text-foreground">
                             {formatPrice(p.priceAmount, p.priceCurrency)} · {p.unitsSold} sold
                           </p>
@@ -760,10 +771,11 @@ function DashboardInner() {
 
               {/* Desktop table */}
               <div className="card hidden overflow-x-auto md:block">
-                <table className="w-full min-w-[820px] text-left text-sm">
+                <table className="w-full min-w-[880px] text-left text-sm">
                   <thead className="border-b border-border bg-background text-xs font-medium text-muted">
                     <tr>
                       <th className="px-6 py-3">Craft</th>
+                      <th className="px-4 py-3">SKU / Barcode</th>
                       <th className="px-4 py-3 text-right">Price</th>
                       <th className="px-4 py-3 text-right">Sold</th>
                       <th className="px-4 py-3 text-right">Revenue</th>
@@ -779,18 +791,15 @@ function DashboardInner() {
                         <tr key={p.id} className="transition-colors hover:bg-surface-muted/60">
                           <td className="px-6 py-3.5">
                             <div className="flex items-center gap-3">
-                              {thumb ? (
-                                <Image
+                              <div className="relative h-11 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-muted">
+                                <SafeImage
                                   src={thumb}
                                   alt={p.title}
-                                  width={56}
-                                  height={44}
-                                  unoptimized={isInlineMedia(thumb)}
-                                  className="h-11 w-14 shrink-0 rounded-lg border border-border object-cover"
+                                  fill
+                                  sizes="56px"
+                                  className="object-cover"
                                 />
-                              ) : (
-                                <div className="h-11 w-14 shrink-0 rounded-lg bg-surface-muted" />
-                              )}
+                              </div>
                               <div className="min-w-0">
                                 <Link
                                   href={`/product/${p.id}`}
@@ -804,6 +813,9 @@ function DashboardInner() {
                                 </p>
                               </div>
                             </div>
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-xs text-secondary">
+                            {p.sku ? p.sku : <span className="text-muted">—</span>}
                           </td>
                           <td className="tabular-nums-price px-4 py-3.5 text-right text-secondary">
                             {formatPrice(p.priceAmount, p.priceCurrency)}
@@ -930,20 +942,19 @@ function DashboardInner() {
                   <ul className="mt-3.5 space-y-2.5">
                     {order.items.map((item, i) => {
                       const itemSrc = item.image ? mediaUrl(item.image) : null;
+                      const creatorLabel = item.storeName || item.artisanName || order.storeName || order.artisanName;
+                      const creatorId = item.artisanId || order.artisanId;
                       return (
                         <li key={`${item.productId}-${i}`} className="flex items-center gap-3">
-                          {itemSrc ? (
-                            <Image
+                          <div className="relative h-11 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-muted">
+                            <SafeImage
                               src={itemSrc}
                               alt={item.title}
-                              width={56}
-                              height={44}
-                              unoptimized={isInlineMedia(itemSrc)}
-                              className="h-11 w-14 shrink-0 rounded-lg border border-border object-cover"
+                              fill
+                              sizes="56px"
+                              className="object-cover"
                             />
-                          ) : (
-                            <div className="h-11 w-14 shrink-0 rounded-lg bg-surface-muted" />
-                          )}
+                          </div>
                         <div className="min-w-0 flex-1">
                           <Link
                             href={`/product/${item.productId}`}
@@ -952,6 +963,24 @@ function DashboardInner() {
                             {item.title}
                           </Link>
                           <p className="text-xs text-muted">
+                            {creatorLabel ? (
+                              <>
+                                By{" "}
+                                <Link
+                                  href={`/artisan/${creatorId}`}
+                                  className="font-medium text-secondary hover:text-foreground hover:underline"
+                                >
+                                  {creatorLabel}
+                                </Link>
+                                {" · "}
+                              </>
+                            ) : null}
+                            {item.sku ? (
+                              <>
+                                <span className="font-mono">SKU {item.sku}</span>
+                                {" · "}
+                              </>
+                            ) : null}
                             Qty {item.quantity}
                             {item.note && stripHtml(item.note) ? ` · Note: ${stripHtml(item.note)}` : ""}
                           </p>

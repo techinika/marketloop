@@ -127,6 +127,7 @@ artisanRoutes.get("/", async (c) => {
  * listings (both made-to-order and ready-to-ship), newest first.
  */
 artisanRoutes.get("/:uid", async (c) => {
+  c.header("Cache-Control", "no-store");
   const uid = c.req.param("uid");
   if (!uid) return httpError(c, 400, "Missing uid");
 
@@ -140,21 +141,35 @@ artisanRoutes.get("/:uid", async (c) => {
     MAX_PAGE_SIZE,
     Math.max(1, Number.parseInt(q.pageSize ?? String(DEFAULT_PAGE_SIZE), 10) || DEFAULT_PAGE_SIZE),
   );
+  const productType = q.productType;
+  if (productType && productType !== "made_to_order" && productType !== "ready_to_ship") {
+    return httpError(c, 400, "productType must be made_to_order or ready_to_ship");
+  }
+
+  const filters: Array<{ field: string; op: "=="; value: unknown }> = [
+    { field: "artisanId", op: "==", value: uid },
+    { field: "status", op: "==", value: "active" },
+  ];
+  if (productType) {
+    filters.push({ field: "productType", op: "==", value: productType });
+  }
 
   const products = await db.queryCollection<Product>(collections.products, {
-    filters: [
-      { field: "artisanId", op: "==", value: uid },
-      { field: "status", op: "==", value: "active" },
-    ],
+    filters,
     orderBy: { field: "createdAt", direction: "DESCENDING" },
     offset: (page - 1) * pageSize,
     limit: pageSize,
   });
   const refreshed = await Promise.all(products.map((product) => refreshExpiredReservation(db, product)));
+  const enriched = refreshed.map((product) => ({
+    ...product,
+    artisanName: user.name,
+    artisanStoreName: user.storeName ?? null,
+  }));
 
   return c.json({
     artisan: toStorefront(user),
-    products: refreshed,
+    products: enriched,
     page,
     pageSize,
     hasMore: refreshed.length === pageSize,

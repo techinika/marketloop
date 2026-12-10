@@ -22,6 +22,7 @@ import type {
 
 export interface ProductInput {
   title: string;
+  sku?: string | null;
   description: string;
   category: string;
   priceAmount: number;
@@ -114,7 +115,9 @@ function filterLocalFeed(filters: FeedFilters): ProductFeed {
     items = items.filter(
       (p) =>
         p.title.toLowerCase().includes(q) ||
+        (p.sku ?? "").toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
+        (p.artisanStoreName ?? p.artisanName ?? "").toLowerCase().includes(q) ||
         (p.tags ?? []).some((t) => t.toLowerCase().includes(q)),
     );
   }
@@ -161,7 +164,9 @@ export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed>
   params.set("pageSize", String(filters.pageSize ?? 20));
   const qs = params.toString();
   try {
-    const apiFeed = await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`);
+    const apiFeed = await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`, {
+      cache: "no-store",
+    });
     const localFeed = filters.page === undefined || filters.page === 1 ? filterLocalFeed(filters) : null;
     if (!localFeed || localFeed.products.length === 0) {
       return apiFeed;
@@ -178,12 +183,18 @@ export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed>
 }
 
 /** Public artisan storefront: profile + active listings. */
-export async function fetchArtisanProfile(uid: string, opts?: { page?: number; pageSize?: number }): Promise<ArtisanProfile> {
+export async function fetchArtisanProfile(
+  uid: string,
+  opts?: { page?: number; pageSize?: number; productType?: ProductType },
+): Promise<ArtisanProfile> {
   const params = new URLSearchParams();
   if (opts?.page) params.set("page", String(opts.page));
   if (opts?.pageSize) params.set("pageSize", String(opts.pageSize));
+  if (opts?.productType) params.set("productType", opts.productType);
   const qs = params.size > 0 ? `?${params.toString()}` : "";
-  return publicFetch<ArtisanProfile>(`/artisans/${encodeURIComponent(uid)}${qs}`);
+  return publicFetch<ArtisanProfile>(`/artisans/${encodeURIComponent(uid)}${qs}`, {
+    cache: "no-store",
+  });
 }
 
 /** A short, ranked list of shops for the homepage "featured artisans" row. */
@@ -218,11 +229,25 @@ export async function fetchProduct(id: string): Promise<ProductDetail> {
   const localProduct = getLocalListings().find((p) => p.id === id && p.status !== "removed");
   if (localProduct) {
     const profile = getLocalStorefrontProfile();
+    const storeName =
+      localProduct.artisanStoreName?.trim() ||
+      profile?.storeName?.trim() ||
+      null;
+    const makerName =
+      localProduct.artisanName?.trim() ||
+      profile?.artisanName?.trim() ||
+      storeName ||
+      "Artisan Studio";
     return {
-      product: localProduct,
+      product: {
+        ...localProduct,
+        artisanName: makerName,
+        artisanStoreName: storeName,
+      },
       artisan: {
         uid: localProduct.artisanId,
-        name: profile?.storeName?.trim() || (localProduct.region ? `Artisan Studio · ${localProduct.region}` : "Artisan Studio"),
+        name: makerName,
+        storeName,
         photoUrl: profile?.logoUrl ?? null,
         avgRating: 5.0,
         ratingCount: 1,
@@ -231,7 +256,9 @@ export async function fetchProduct(id: string): Promise<ProductDetail> {
       },
     };
   }
-  return publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`);
+  return publicFetch<ProductDetail>(`/products/${encodeURIComponent(id)}`, {
+    cache: "no-store",
+  });
 }
 
 /** Public bid summary (count + highest). */
@@ -312,6 +339,7 @@ export async function fetchMyListings(): Promise<Product[]> {
 /** Fields an artisan may change after creating a listing. */
 export interface ProductUpdateInput {
   title?: string;
+  sku?: string | null;
   description?: string;
   category?: string;
   priceAmount?: number;

@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 
 import { RESERVATION_HOLD_MS, refreshExpiredReservation } from "../lib/bids";
-import { cacheDelete, cacheGet, cachePut } from "../lib/cache";
 import { firestoreFromEnv, type QueryFilter } from "../lib/firestore";
 import { httpError } from "../lib/http";
 import { titleKeywords } from "../lib/title-keywords";
@@ -31,6 +30,8 @@ import type { AppEnv } from "../types";
 export const productRoutes = new Hono<AppEnv>();
 
 const MAX_TITLE = 100;
+const MAX_SKU = 64;
+const SKU_RE = /^[A-Za-z0-9._/-]+$/;
 // Descriptions are rich text (HTML), so the cap accounts for markup overhead.
 const MAX_DESCRIPTION = 20000;
 const MAX_CONDITION_NOTE = 100;
@@ -53,6 +54,46 @@ const MAX_CONCURRENT_ORDERS = 1000;
 const PRODUCT_TYPES = ["made_to_order", "ready_to_ship"] as const;
 /** Multi-unit purchases are capped so a sold-out race never over-commits. */
 const MAX_ORDER_QUANTITY = 20;
+
+function asSku(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") {
+    throw new BadRequestError("sku must be a string or null");
+  }
+  const cleaned = value.trim();
+  if (cleaned.length === 0) return null;
+  if (cleaned.length > MAX_SKU) {
+    throw new BadRequestError(`sku must be at most ${MAX_SKU} characters`);
+  }
+  if (!SKU_RE.test(cleaned)) {
+    throw new BadRequestError("sku can only contain letters, numbers, hyphens, underscores, slashes, and dots");
+  }
+  return cleaned;
+}
+
+function buildProductKeywords(title: string, sku: string | null | undefined): string[] {
+  const words = titleKeywords(title);
+  if (!sku) return words;
+  const lowerSku = sku.trim().toLowerCase();
+  const compactSku = lowerSku.replace(/[^a-z0-9]/g, "");
+  const segments = lowerSku
+    .split(/[^a-z0-9]+/)
+    .filter((segment) => segment.length >= 4);
+  const extra = [lowerSku, ...(compactSku.length >= 2 ? [compactSku] : []), ...segments];
+  return [...new Set([...words, ...extra])];
+}
+
+function buildSearchKeywords(search: string): string[] {
+  const trimmed = search.trim();
+  if (!trimmed) return [];
+  const lower = trimmed.toLowerCase();
+  if (!/\s/.test(lower) && (/[._/-]/.test(lower) || /\d/.test(lower))) {
+    const compact = lower.replace(/[^a-z0-9]/g, "");
+    const tokens = [lower, ...(compact.length >= 2 && compact !== lower ? [compact] : [])];
+    return tokens.filter((t) => t.length >= 2);
+  }
+  return titleKeywords(trimmed).slice(0, 10);
+}
 
 function asCategory(value: unknown): string {
   return asOneOf(value, "category", CATEGORIES as readonly string[]);
@@ -275,12 +316,18 @@ productRoutes.post("/", authMiddleware, async (c) => {
     if (productType === "ready_to_ship" && isBiddingEnabled) {
       throw new BadRequestError("Ready-to-ship items cannot be listed for bidding");
     }
+    const sku = asSku(body.sku);
+    const db = firestoreFromEnv(c.env);
+    const creator = await db.getDoc<User>(`${collections.users}/${user.uid}`);
     const base = {
       artisanId: user.uid,
+      artisanName: creator?.name ?? user.name ?? null,
+      artisanStoreName: creator?.storeName ?? null,
+      sku,
       title,
       description: asRichDescription(body.description),
       category: asCategory(body.category),
-      titleKeywords: titleKeywords(title),
+      titleKeywords: buildProductKeywords(title, sku),
       priceAmount: asNumber(body.priceAmount, "priceAmount", 0.01, MAX_PRICE),
       priceCurrency: asCurrency(body.priceCurrency),
       isNegotiable: asBoolean(body.isNegotiable, "isNegotiable", false),
@@ -329,7 +376,6 @@ productRoutes.post("/", authMiddleware, async (c) => {
         allowsReferenceUpload: asBoolean(body.allowsReferenceUpload, "allowsReferenceUpload", true),
       };
     }
-    const db = firestoreFromEnv(c.env);
     const created = await db.createDoc<Product>(collections.products, undefined, product);
     return c.json({ product: created }, 201);
   } catch (err) {
@@ -339,10 +385,9 @@ productRoutes.post("/", authMiddleware, async (c) => {
 });
 
 productRoutes.get("/", async (c) => {
-  // Short-TTL cache on the public feed (disabled in tests where `caches`
-  // doesn't exist). Keyed by the full URL so filters/search stay distinct.
-  const cached = await cacheGet<{ products: Array<Product & { id: string }>; page: number; pageSize: number; hasMore: boolean }>(c.req.url);
-  if (cached) return c.json(cached);
+  // Never serve stale cached feed responses so newly published crafts appear
+  // immediately in Discover regardless of edge caches.
+  c.header("Cache-Control", "no-store");
 
   const q = c.req.query();
   const category = q.category;
@@ -409,9 +454,9 @@ productRoutes.get("/", async (c) => {
     filters.push({ field: "materials", op: "array-contains-any", value: materials });
   }
 
-  // Keyword search: `array-contains-any` matches any stored title keyword.
+  // Keyword & SKU search: `array-contains-any` matches stored title/SKU keywords.
   const search = (q.search ?? "").trim();
-  const keywords = search ? titleKeywords(search) : [];
+  const keywords = search ? buildSearchKeywords(search) : [];
   if (keywords.length > 0) {
     filters.push({ field: "titleKeywords", op: "array-contains-any", value: keywords });
   }
@@ -435,36 +480,58 @@ productRoutes.get("/", async (c) => {
     products.map((product) => refreshExpiredReservation(db, product)),
   );
 
+  // Batch-read creator profiles so every feed card shows immutable maker attribution.
+  const artisanIds = [...new Set(refreshed.map((p) => p.artisanId).filter(Boolean))];
+  const artisansById =
+    artisanIds.length > 0
+      ? await db.getManyDocs<User>(artisanIds.map((uid) => `${collections.users}/${uid}`))
+      : new Map<string, User & { id: string }>();
+
+  const enriched = refreshed.map((product) => {
+    const artisan = artisansById.get(product.artisanId);
+    return {
+      ...product,
+      artisanName: artisan?.name ?? product.artisanName ?? null,
+      artisanStoreName: artisan?.storeName ?? product.artisanStoreName ?? null,
+    };
+  });
+
   const payload = {
-    products: refreshed,
+    products: enriched,
     page,
     pageSize,
     hasMore: refreshed.length === pageSize,
   };
-  await cachePut(c.req.url, payload, 30);
   return c.json(payload);
 });
 
 /** GET /products/mine — the artisan's own listings across all statuses. */
 productRoutes.get("/mine", authMiddleware, async (c) => {
+  c.header("Cache-Control", "no-store");
   const user = c.get("user");
   const db = firestoreFromEnv(c.env);
-  const products = await db.queryCollection<Product>(collections.products, {
-    filters: [{ field: "artisanId", op: "==", value: user.uid }],
-    orderBy: { field: "createdAt", direction: "DESCENDING" },
-  });
+  const [products, me] = await Promise.all([
+    db.queryCollection<Product>(collections.products, {
+      filters: [{ field: "artisanId", op: "==", value: user.uid }],
+      orderBy: { field: "createdAt", direction: "DESCENDING" },
+    }),
+    db.getDoc<User>(`${collections.users}/${user.uid}`),
+  ]);
   const refreshed = await Promise.all(
     products.map((product) => refreshExpiredReservation(db, product)),
   );
-  return c.json({ products: refreshed });
+  const enriched = refreshed.map((product) => ({
+    ...product,
+    artisanName: me?.name ?? product.artisanName ?? user.name ?? null,
+    artisanStoreName: me?.storeName ?? product.artisanStoreName ?? null,
+  }));
+  return c.json({ products: enriched });
 });
 
 productRoutes.get("/:id", async (c) => {
+  c.header("Cache-Control", "no-store");
   const id = c.req.param("id");
   if (!id) return httpError(c, 400, "Missing product id");
-
-  const cached = await cacheGet<{ product: Product & { id: string }; artisan: unknown }>(c.req.url);
-  if (cached) return c.json(cached);
 
   const db = firestoreFromEnv(c.env);
   let product = await db.getDoc<Product>(`${collections.products}/${id}`);
@@ -474,12 +541,18 @@ productRoutes.get("/:id", async (c) => {
   product = await refreshExpiredReservation(db, product);
 
   const artisan = await db.getDoc<User>(`${collections.users}/${product.artisanId}`);
+  const enrichedProduct: Product & { id: string } = {
+    ...product,
+    artisanName: artisan?.name ?? product.artisanName ?? null,
+    artisanStoreName: artisan?.storeName ?? product.artisanStoreName ?? null,
+  };
   const payload = {
-    product,
+    product: enrichedProduct,
     artisan: artisan
       ? {
           uid: artisan.uid,
           name: artisan.name,
+          storeName: artisan.storeName ?? null,
           photoUrl: artisan.photoUrl,
           avgRating: artisan.avgRating ?? null,
           ratingCount: artisan.ratingCount ?? 0,
@@ -488,7 +561,8 @@ productRoutes.get("/:id", async (c) => {
         }
       : {
           uid: product.artisanId,
-          name: "Unknown",
+          name: product.artisanName ?? "Artisan Studio",
+          storeName: product.artisanStoreName ?? null,
           photoUrl: null,
           avgRating: null,
           ratingCount: 0,
@@ -496,7 +570,6 @@ productRoutes.get("/:id", async (c) => {
           phoneVerified: false,
         },
   };
-  await cachePut(c.req.url, payload, 30);
   return c.json(payload);
 });
 
@@ -551,7 +624,6 @@ productRoutes.post("/:id/reserve", authMiddleware, async (c) => {
     reservedCurrency: product.priceCurrency,
     updatedAt: new Date().toISOString(),
   });
-  await cacheDelete(`${new URL(c.req.url).origin}/products/${id}`);
 
   return c.json({
     product: updated,
@@ -588,6 +660,9 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
 
   const updates: Partial<Product> = {};
   try {
+    if (body.artisanId !== undefined && body.artisanId !== existing.artisanId) {
+      throw new BadRequestError("artisanId cannot be changed after creation");
+    }
     if (body.productType !== undefined) {
       throw new BadRequestError("productType cannot be changed after creation");
     }
@@ -598,7 +673,14 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
         throw new BadRequestError(`title must be a string of 1-${MAX_TITLE} characters`);
       }
       updates.title = trimmedTitle;
-      updates.titleKeywords = titleKeywords(trimmedTitle);
+    }
+    if (body.sku !== undefined) {
+      updates.sku = asSku(body.sku);
+    }
+    if (body.title !== undefined || body.sku !== undefined) {
+      const nextTitle = updates.title ?? existing.title;
+      const nextSku = body.sku !== undefined ? updates.sku : existing.sku;
+      updates.titleKeywords = buildProductKeywords(nextTitle, nextSku);
     }
     if (body.description !== undefined) {
       updates.description = asRichDescription(body.description);
@@ -725,6 +807,5 @@ productRoutes.patch("/:id", authMiddleware, async (c) => {
   }
 
   const updated = await db.updateDoc<Product>(`${collections.products}/${id}`, updates);
-  await cacheDelete(c.req.url);
   return c.json({ product: updated });
 });

@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { deleteLocalListing } from "@/lib/localMarket";
 import { fetchMyListings, updateProduct } from "@/lib/products";
+import { useSession } from "@/components/SessionContext";
 import type { Product } from "@/types";
 import { EditProductModal } from "@/components/EditProductModal";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { useToast } from "@/components/ui/Toast";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ListRowSkeleton } from "@/components/ui/Skeleton";
@@ -107,6 +108,7 @@ function MadeToOrderControls({
 }
 
 export function MyListings() {
+  const { user } = useSession();
   const { toast } = useToast();
   const [products, setProducts] = useState<Product[] | null>(null);
   const [editing, setEditing] = useState<Product | null>(null);
@@ -157,16 +159,25 @@ export function MyListings() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
         <div>
-          <h1 className="heading text-2xl text-foreground sm:text-3xl">
+          <p className="eyebrow">Studio Inventory</p>
+          <h1 className="heading mt-1 text-2xl text-foreground sm:text-3xl">
             My studio listings
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Add new handcrafts, adjust stock, or pause commissions anytime.
+            Add new handcrafts, track SKUs, adjust stock, or pause commissions anytime.
           </p>
         </div>
-        <Link href="/sell/new" className="btn btn-primary shrink-0">
-          + Add craft
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href={`/artisan/${user?.uid ?? "local-studio"}`}
+            className="btn btn-secondary shrink-0 whitespace-nowrap"
+          >
+            Public portfolio →
+          </Link>
+          <Link href="/sell/new" className="btn btn-primary shrink-0 whitespace-nowrap">
+            + Add craft
+          </Link>
+        </div>
       </div>
 
       {products === null ? (
@@ -200,28 +211,31 @@ export function MyListings() {
             return (
               <li key={product.id} className="card p-5">
                 <div className="flex flex-wrap items-center gap-4">
-                  <Link href={`/product/${product.id}`} className="shrink-0">
-                    {product.images[0] ? (
-                      <Image
-                        src={mediaUrl(product.images[0])}
-                        alt={product.title}
-                        width={96}
-                        height={80}
-                        unoptimized={isInlineMedia(mediaUrl(product.images[0]))}
-                        className="h-20 w-24 rounded-xl border border-border object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-20 w-24 items-center justify-center rounded-xl bg-surface-muted text-xs text-muted">
-                        No photo
-                      </div>
-                    )}
+                  <Link
+                    href={`/product/${product.id}`}
+                    className="relative block h-20 w-24 shrink-0 overflow-hidden rounded-xl border border-border bg-surface-muted"
+                  >
+                    <SafeImage
+                      src={product.images[0] ? mediaUrl(product.images[0]) : null}
+                      alt={product.title}
+                      fill
+                      sizes="96px"
+                      className="object-cover"
+                    />
                   </Link>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs text-muted">
-                      {product.category}
-                      {product.region ? ` · ${product.region}` : ""}
-                      {` · ${kindLabel}`}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                      <span>
+                        {product.category}
+                        {product.region ? ` · ${product.region}` : ""}
+                        {` · ${kindLabel}`}
+                      </span>
+                      {product.sku && (
+                        <span className="font-mono text-[11px] uppercase text-secondary">
+                          · SKU {product.sku}
+                        </span>
+                      )}
+                    </div>
                     <Link
                       href={`/product/${product.id}`}
                       className="mt-0.5 block truncate text-base font-medium text-foreground hover:underline"

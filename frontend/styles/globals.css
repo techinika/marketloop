@@ -119,6 +119,14 @@
   text-wrap: balance;
 }
 
+@utility eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
 @utility tabular-nums-price {
   font-variant-numeric: tabular-nums;
 }

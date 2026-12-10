@@ -1,11 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { fetchFeed } from "@/lib/products";
 import {
   DEFAULT_FILTERS,
@@ -24,6 +23,7 @@ import {
   type ProductType,
 } from "@/types";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { ProductCardSkeleton } from "@/components/ui/Skeleton";
 import { useCart } from "@/components/CartContext";
 import { useToast } from "@/components/ui/Toast";
@@ -51,9 +51,7 @@ export function ExploreFeed({
   const [filters, setFilters] = useState<ExploreFilters>(() =>
     filtersFromParams(searchParams),
   );
-  const skippedInitialRef = useRef<string | null>(
-    initialData && initialFilters ? JSON.stringify(initialFilters) : null,
-  );
+  const hasPaintedInitial = useRef<boolean>(Boolean(initialData));
 
   const [products, setProducts] = useState<Product[]>(initialData?.products ?? []);
   const [page, setPage] = useState(initialData?.page ?? 1);
@@ -85,16 +83,20 @@ export function ExploreFeed({
 
   useEffect(() => {
     let cancelled = false;
-    const key = JSON.stringify(filters);
-    if (skippedInitialRef.current === key && initialData) {
-      return;
-    }
-    skippedInitialRef.current = null;
+    const silentRefresh =
+      hasPaintedInitial.current &&
+      initialFilters !== null &&
+      filtersEqual(filters, initialFilters);
+    hasPaintedInitial.current = false;
 
     const run = async () => {
-      setLoading(true);
+      if (!silentRefresh) {
+        setLoading(true);
+      }
       setError(null);
       try {
+        // Always call fetchFeed so client-saved listings and fresh uncached
+        // backend listings appear immediately on Discover.
         const feed = await fetchFeed({
           search: filters.search || undefined,
           category: filters.category || undefined,
@@ -112,7 +114,9 @@ export function ExploreFeed({
         setHasMore(feed.hasMore);
       } catch (err) {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load pieces");
+        if (!silentRefresh) {
+          setError(err instanceof Error ? err.message : "Failed to load pieces");
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -121,7 +125,7 @@ export function ExploreFeed({
     return () => {
       cancelled = true;
     };
-  }, [filters, initialData]);
+  }, [filters, initialFilters]);
 
   const handleLoadMore = async () => {
     if (loadingMore) return;
@@ -140,7 +144,10 @@ export function ExploreFeed({
         productType: filters.productType || undefined,
         page: nextPage,
       });
-      setProducts((prev) => [...prev, ...feed.products]);
+      setProducts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...feed.products.filter((p) => !seen.has(p.id))];
+      });
       setPage(feed.page);
       setHasMore(feed.hasMore);
     } catch (err) {
@@ -161,18 +168,19 @@ export function ExploreFeed({
     (filters.productType !== "" ? 1 : 0);
 
   return (
-    <div className="container-page py-8 pb-24 sm:py-12 lg:pb-14">
+    <div className="container-page py-8 pb-24 sm:py-12 lg:pb-16">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="heading text-3xl text-foreground sm:text-4xl">
+          <p className="eyebrow">Marketplace gallery</p>
+          <h1 className="heading mt-2 text-3xl text-foreground sm:text-4xl">
             Discover handcrafts
           </h1>
           <p className="mt-1.5 text-sm text-secondary">
-            Handmade pieces ready to ship or crafted to order by African artisans.
+            Original works ready to ship or crafted to order, each permanently credited to its maker.
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full sm:w-80">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -190,15 +198,15 @@ export function ExploreFeed({
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search baskets, carvings, art..."
-            aria-label="Search pieces"
+            placeholder="Search crafts, studios, or SKU..."
+            aria-label="Search pieces by name, studio, or SKU"
             className="field h-10 w-full pl-10"
           />
         </div>
       </div>
 
-      {/* Category tabs */}
-      <div className="mt-6 flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* Category filter strip */}
+      <div className="mt-7 flex items-center gap-1.5 overflow-x-auto pb-1">
         {QUICK_CATEGORIES.map((cat) => {
           const active = filters.category === cat;
           return (
@@ -207,7 +215,7 @@ export function ExploreFeed({
               type="button"
               onClick={() => set("category", cat)}
               className={cn(
-                "min-h-[42px] shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "min-h-[40px] shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
                 active
                   ? "bg-foreground text-surface"
                   : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",
@@ -225,7 +233,7 @@ export function ExploreFeed({
               type="button"
               onClick={() => set("category", cat)}
               className={cn(
-                "min-h-[42px] shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "min-h-[40px] shrink-0 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-colors",
                 active
                   ? "bg-foreground text-surface"
                   : "bg-surface-muted/70 text-secondary hover:bg-surface-muted hover:text-foreground",
@@ -237,9 +245,9 @@ export function ExploreFeed({
         })}
       </div>
 
-      {/* Secondary availability + sort strip */}
+      {/* Availability + Sort bar */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-        <div className="inline-flex rounded-lg bg-surface-muted p-1">
+        <div className="inline-flex rounded-lg border border-border bg-surface-muted/60 p-1">
           {(
             [
               { value: "", label: "All" },
@@ -264,11 +272,16 @@ export function ExploreFeed({
         </div>
 
         <div className="flex items-center gap-3">
+          {!loading && products.length > 0 && (
+            <span className="hidden text-xs text-muted tabular-nums-price sm:inline">
+              {products.length} {products.length === 1 ? "piece" : "pieces"}
+            </span>
+          )}
           {activeCount > 0 && (
             <button
               type="button"
               onClick={clearAll}
-              className="text-xs font-medium text-secondary hover:text-foreground"
+              className="text-xs font-medium text-accent hover:underline whitespace-nowrap"
             >
               Reset filters
             </button>
@@ -305,7 +318,7 @@ export function ExploreFeed({
             title={activeCount > 0 ? "No crafts match those filters" : "No pieces yet"}
             description={
               activeCount > 0
-                ? "Try clearing a filter or searching for another craft."
+                ? "Try clearing a filter or searching by another craft name or SKU."
                 : "Be the first artisan to share a handmade piece — it takes under a minute."
             }
           >
@@ -354,6 +367,10 @@ export function ProductCard({ product }: { product: Product }) {
   const { addItem, openCart } = useCart();
   const { toast } = useToast();
   const avail = availabilityMeta(product);
+  const creatorName =
+    product.artisanStoreName?.trim() ||
+    product.artisanName?.trim() ||
+    null;
 
   const canQuickAdd =
     product.status === "active" &&
@@ -373,28 +390,32 @@ export function ProductCard({ product }: { product: Product }) {
 
   return (
     <article className="card-interactive group flex flex-col overflow-hidden">
-      <Link href={`/product/${product.id}`} className="relative aspect-[4/3] w-full overflow-hidden bg-surface-muted">
-        {cover ? (
-          <Image
-            src={mediaUrl(cover)}
-            alt={product.title}
-            fill
-            unoptimized={isInlineMedia(mediaUrl(cover))}
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-            className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div className="flex size-full items-center justify-center text-sm text-muted">
-            No photo
-          </div>
-        )}
+      <Link
+        href={`/product/${product.id}`}
+        className="relative aspect-[4/3] w-full overflow-hidden bg-surface-muted"
+      >
+        <SafeImage
+          src={cover ? mediaUrl(cover) : null}
+          alt={product.title}
+          fill
+          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+          className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          fallbackLabel={product.category}
+        />
       </Link>
 
       <div className="flex flex-1 flex-col p-5">
-        <p className="text-xs text-muted">
-          {product.category}
-          {product.region ? ` · ${product.region}` : ""}
-        </p>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
+          <span className="truncate">
+            {product.category}
+            {product.region ? ` · ${product.region}` : ""}
+          </span>
+          {product.sku && (
+            <span className="font-mono text-[10px] tracking-normal text-muted/85 shrink-0">
+              {product.sku}
+            </span>
+          )}
+        </div>
 
         <Link
           href={`/product/${product.id}`}
@@ -403,13 +424,25 @@ export function ProductCard({ product }: { product: Product }) {
           {product.title}
         </Link>
 
-        <div className="mt-auto flex items-center justify-between gap-3 pt-4">
-          <div>
+        {creatorName && (
+          <p className="mt-1 truncate text-xs text-secondary">
+            By{" "}
+            <Link
+              href={`/artisan/${product.artisanId}`}
+              className="font-medium text-foreground/90 underline-offset-2 hover:text-accent hover:underline"
+            >
+              {creatorName}
+            </Link>
+          </p>
+        )}
+
+        <div className="mt-auto flex items-end justify-between gap-3 border-t border-border/70 pt-4">
+          <div className="min-w-0">
             <p className="tabular-nums-price text-base font-semibold text-foreground">
               {formatPrice(product.priceAmount, product.priceCurrency)}
             </p>
             {avail && (
-              <p className="mt-0.5 text-xs text-muted">{avail.label}</p>
+              <p className="mt-0.5 truncate text-xs text-muted">{avail.label}</p>
             )}
           </div>
 
@@ -417,14 +450,14 @@ export function ProductCard({ product }: { product: Product }) {
             <button
               type="button"
               onClick={handleQuickAdd}
-              className="btn btn-secondary min-h-[44px] px-3.5 text-xs"
+              className="btn btn-secondary min-h-[40px] px-3.5 text-xs"
             >
               Add to bag
             </button>
           ) : (
             <Link
               href={`/product/${product.id}`}
-              className="btn btn-secondary min-h-[44px] px-3.5 text-xs"
+              className="btn btn-secondary min-h-[40px] px-3.5 text-xs"
             >
               View
             </Link>

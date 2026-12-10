@@ -85,6 +85,7 @@ export const CATEGORIES = [
 export interface ArtisanSummary {
   uid: string;
   name: string;
+  storeName?: string | null;
   photoUrl: string | null;
   avgRating: number | null;
   ratingCount: number;
@@ -211,10 +212,16 @@ export type FeedSortBy = "newest" | "price_asc" | "price_desc";
 export interface Product {
   id: string;
   artisanId: string;
+  /** Creator display name (preserved regardless of buyer). */
+  artisanName?: string | null;
+  /** Creator studio/brand name (preserved regardless of buyer). */
+  artisanStoreName?: string | null;
+  /** Optional artisan-assigned SKU or barcode identifier. */
+  sku?: string | null;
   title: string;
   description: string;
   category: string;
-  /** Lowercased title words used for keyword search; may be absent on old listings. */
+  /** Lowercased title/SKU words used for keyword search; may be absent on old listings. */
   titleKeywords?: string[];
   priceAmount: number;
   priceCurrency: Currency;
@@ -431,6 +438,7 @@ export interface Order {
 export interface PartySummary {
   uid: string;
   name: string;
+  storeName?: string | null;
   photoUrl: string | null;
   avgRating: number | null;
   ratingCount: number;
@@ -441,6 +449,10 @@ export interface OrderDetail {
   order: Order;
   product: {
     id: string;
+    artisanId?: string;
+    artisanName?: string | null;
+    artisanStoreName?: string | null;
+    sku?: string | null;
     title: string;
     images: string[];
     status: ProductStatus;
@@ -562,6 +574,10 @@ export interface AdminStats {
 export interface DashboardOrder extends Order {
   product: {
     id: string;
+    artisanId?: string;
+    artisanName?: string | null;
+    artisanStoreName?: string | null;
+    sku?: string | null;
     title: string;
     images: string[];
     status: ProductStatus;

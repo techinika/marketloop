@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 
 import { useCart } from "@/components/CartContext";
 import { useSession } from "@/components/SessionContext";
 import { useToast } from "@/components/ui/Toast";
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import {
   getLocalStorefrontProfile,
   saveLocalOrder,
@@ -18,6 +17,7 @@ import { DocumentModal } from "@/components/documents/DocumentModal";
 import { InvoiceSheet } from "@/components/documents/InvoiceDocument";
 import { RichText } from "@/components/ui/RichText";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { sanitizeDescription, stripHtml } from "@/lib/html";
 import { cn } from "@/lib/cn";
 
@@ -126,21 +126,24 @@ function CartDrawerPanel() {
     const localProfile = getLocalStorefrontProfile();
     const firstProduct = items[0]?.product;
     const primaryArtisanId = firstProduct?.artisanId ?? "local-studio";
+    const isPrimaryLocal = primaryArtisanId === "local-studio";
     const primaryStoreName =
-      primaryArtisanId === "local-studio"
+      firstProduct?.artisanStoreName?.trim() ||
+      firstProduct?.artisanName?.trim() ||
+      (isPrimaryLocal
         ? localProfile?.storeName?.trim() || "Your Craft Studio"
         : firstProduct?.region
           ? `Artisan Studio · ${firstProduct.region}`
-          : "Artisan Studio";
+          : "Artisan Studio");
     const primaryArtisanName =
-      primaryArtisanId === "local-studio"
+      firstProduct?.artisanName?.trim() ||
+      (isPrimaryLocal
         ? localProfile?.artisanName?.trim() || primaryStoreName
-        : primaryStoreName;
-    const primaryLogo =
-      primaryArtisanId === "local-studio" ? localProfile?.logoUrl ?? null : null;
+        : primaryStoreName);
+    const primaryLogo = isPrimaryLocal ? localProfile?.logoUrl ?? null : null;
     const primaryRegion =
       firstProduct?.region ??
-      (primaryArtisanId === "local-studio" ? localProfile?.storeRegion ?? null : null);
+      (isPrimaryLocal ? localProfile?.storeRegion ?? null : null);
 
     const order: LocalOrder = {
       id: `ORD-${crypto.randomUUID().replace(/-/g, "").slice(0, 5).toUpperCase()}`,
@@ -152,13 +155,21 @@ function CartDrawerPanel() {
       items: items.map((item) => {
         const isLocalStudio = item.product.artisanId === "local-studio";
         const itemStore =
-          isLocalStudio
+          item.product.artisanStoreName?.trim() ||
+          item.product.artisanName?.trim() ||
+          (isLocalStudio
             ? localProfile?.storeName?.trim() || "Your Craft Studio"
             : item.product.region
               ? `Artisan Studio · ${item.product.region}`
-              : "Artisan Studio";
+              : "Artisan Studio");
+        const itemArtisanName =
+          item.product.artisanName?.trim() ||
+          (isLocalStudio
+            ? localProfile?.artisanName?.trim() || itemStore
+            : itemStore);
         return {
           productId: item.product.id,
+          sku: item.product.sku ?? null,
           title: item.product.title,
           image: item.product.images[0] ?? null,
           priceAmount: item.product.priceAmount,
@@ -167,10 +178,7 @@ function CartDrawerPanel() {
           note: item.note,
           artisanId: item.product.artisanId,
           storeName: itemStore,
-          artisanName:
-            isLocalStudio
-              ? localProfile?.artisanName?.trim() || itemStore
-              : itemStore,
+          artisanName: itemArtisanName,
           artisanLogo: isLocalStudio ? localProfile?.logoUrl ?? null : null,
           artisanRegion:
             item.product.region ??
@@ -362,16 +370,13 @@ function CartDrawerPanel() {
                     onClick={handleClose}
                     className="relative size-20 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-muted"
                   >
-                    {item.product.images[0] ? (
-                      <Image
-                        src={mediaUrl(item.product.images[0])}
-                        alt={item.product.title}
-                        fill
-                        unoptimized={isInlineMedia(mediaUrl(item.product.images[0]))}
-                        sizes="80px"
-                        className="object-cover"
-                      />
-                    ) : null}
+                    <SafeImage
+                      src={item.product.images[0] ? mediaUrl(item.product.images[0]) : null}
+                      alt={item.product.title}
+                      fill
+                      sizes="80px"
+                      className="object-cover"
+                    />
                   </Link>
                   <div className="flex min-w-0 flex-1 flex-col">
                     <div className="flex items-start justify-between gap-2">
@@ -392,9 +397,28 @@ function CartDrawerPanel() {
                       </button>
                     </div>
                     <p className="mt-0.5 text-xs text-muted">
+                      {item.product.artisanStoreName || item.product.artisanName ? (
+                        <>
+                          By{" "}
+                          <Link
+                            href={`/artisan/${item.product.artisanId}`}
+                            onClick={handleClose}
+                            className="font-medium text-secondary hover:text-foreground hover:underline"
+                          >
+                            {item.product.artisanStoreName || item.product.artisanName}
+                          </Link>
+                          {" · "}
+                        </>
+                      ) : null}
                       {item.product.productType === "made_to_order"
-                        ? `Made to order · ~${item.product.productionTimeDays || 7} days`
+                        ? `Made to order · ~${item.product.productionTimeDays || 7}d`
                         : "Ready to ship"}
+                      {item.product.sku ? (
+                        <>
+                          {" · "}
+                          <span className="font-mono uppercase">SKU {item.product.sku}</span>
+                        </>
+                      ) : null}
                     </p>
                     {item.note && (
                       <p className="mt-1 text-xs italic text-secondary">

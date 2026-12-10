@@ -247,8 +247,14 @@ function apiOrdersToRecords(
       productImage: o.product?.images?.[0] ?? prod?.images?.[0] ?? null,
       category: prod?.category ?? "Handcrafts",
       artisanId: o.artisanId,
-      artisanName: sellerFallback?.name ?? "Artisan",
-      storeName: sellerFallback?.storeName ?? sellerFallback?.name ?? "Artisan Studio",
+      artisanName: sellerFallback?.name ?? o.product?.artisanName ?? prod?.artisanName ?? "Artisan",
+      storeName:
+        sellerFallback?.storeName ??
+        o.product?.artisanStoreName ??
+        prod?.artisanStoreName ??
+        sellerFallback?.name ??
+        o.product?.artisanName ??
+        "Artisan Studio",
       artisanLogo: sellerFallback?.logoUrl ?? null,
       artisanRegion: sellerFallback?.region ?? prod?.region ?? null,
       buyerName: o.buyer?.name ?? "Customer",

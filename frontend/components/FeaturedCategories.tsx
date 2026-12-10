@@ -1,7 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
 
 import { FEATURED_CATEGORIES, categoryToSlug } from "@/lib/categoryMeta";
+import { SafeImage } from "@/components/ui/SafeImage";
 
 /** Homepage browse-by-craft grid; links straight into a filtered explore feed. */
 export function FeaturedCategories({ limit = 6 }: { limit?: number }) {
@@ -12,8 +12,8 @@ export function FeaturedCategories({ limit = 6 }: { limit?: number }) {
     <section id="categories" className="container-page py-14 sm:py-16">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <span className="badge badge-neutral">Browse by craft</span>
-          <h2 className="heading mt-4 text-3xl text-foreground sm:text-4xl">
+          <p className="eyebrow">Browse by craft</p>
+          <h2 className="heading mt-3 text-3xl text-foreground sm:text-4xl">
             Find your kind of handmade
           </h2>
           <p className="mt-3 max-w-xl text-base leading-7 text-secondary">
@@ -21,7 +21,7 @@ export function FeaturedCategories({ limit = 6 }: { limit?: number }) {
             explore by the craft that speaks to you.
           </p>
         </div>
-        <Link href="/explore" className="btn btn-secondary">
+        <Link href="/explore" className="btn btn-secondary whitespace-nowrap">
           All categories
         </Link>
       </div>
@@ -33,9 +33,9 @@ export function FeaturedCategories({ limit = 6 }: { limit?: number }) {
             href={`/c/${categoryToSlug(category.name)}`}
             className="card-interactive group relative flex min-h-40 flex-col justify-end overflow-hidden p-5"
           >
-            <Image
+            <SafeImage
               src={category.image}
-              alt=""
+              alt={category.name}
               fill
               sizes="(max-width: 640px) 50vw, 33vw"
               className="object-cover opacity-90 transition-transform duration-300 group-hover:scale-105"

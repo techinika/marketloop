@@ -209,8 +209,8 @@ export default function StorefrontSettingsPage() {
             Your studio name, logo, and story appear on your public page, reports, and every customer invoice.
           </p>
         </div>
-        <Link href={`/artisan/${user?.uid ?? "local-studio"}`} className="btn btn-secondary">
-          View public page
+        <Link href={`/artisan/${user?.uid ?? "local-studio"}`} className="btn btn-secondary whitespace-nowrap">
+          Public portfolio →
         </Link>
       </div>
 
@@ -354,13 +354,13 @@ export default function StorefrontSettingsPage() {
               <ul className="mt-4 flex flex-wrap gap-2">
                 {specialties.map((s) => (
                   <li key={s}>
-                    <span className="badge badge-secondary gap-1.5 pr-1.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground">
                       {s}
                       <button
                         type="button"
                         onClick={() => removeSpecialty(s)}
                         aria-label={`Remove ${s}`}
-                        className="flex size-4 items-center justify-center rounded-full opacity-70 transition-opacity hover:bg-black/10 hover:opacity-100"
+                        className="flex size-4 items-center justify-center rounded opacity-70 transition-opacity hover:bg-surface-muted hover:opacity-100"
                       >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="size-3" aria-hidden="true">
                           <path d="M18 6 6 18M6 6l12 12" />
@@ -386,23 +386,24 @@ export default function StorefrontSettingsPage() {
         </div>
 
         <aside className="card h-fit p-6">
-          <p className="text-sm font-medium text-foreground">Tips for a great shop</p>
-          <ul className="mt-3 flex flex-col gap-3 text-sm leading-6 text-secondary">
-            <li className="flex gap-2">
-              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-              Upload a clean studio mark — it prints on every buyer invoice.
+          <p className="eyebrow">Portfolio Tips</p>
+          <p className="mt-1 text-sm font-medium text-foreground">Tips for a great shop</p>
+          <ul className="mt-4 flex flex-col gap-3 text-sm leading-6 text-secondary">
+            <li className="flex gap-2.5">
+              <span className="font-mono text-xs font-semibold text-accent-strong">01</span>
+              <span>Upload a clean studio mark — it prints on every buyer invoice and your portfolio header.</span>
             </li>
-            <li className="flex gap-2">
-              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-              Use a clear store name buyers will remember.
+            <li className="flex gap-2.5">
+              <span className="font-mono text-xs font-semibold text-accent-strong">02</span>
+              <span>Use a clear store name buyers will remember.</span>
             </li>
-            <li className="flex gap-2">
-              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-              Mention your region so local buyers can find nearby makers.
+            <li className="flex gap-2.5">
+              <span className="font-mono text-xs font-semibold text-accent-strong">03</span>
+              <span>Mention your region so local buyers can find nearby makers.</span>
             </li>
-            <li className="flex gap-2">
-              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-              Verified sellers show a badge that builds buyer trust.
+            <li className="flex gap-2.5">
+              <span className="font-mono text-xs font-semibold text-accent-strong">04</span>
+              <span>Verified sellers display a verification stamp that builds collector trust.</span>
             </li>
           </ul>
           <Link href="/account/verification" className="btn btn-secondary mt-5 w-full">

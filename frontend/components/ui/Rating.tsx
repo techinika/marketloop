@@ -53,7 +53,7 @@ export function StarRating({
   );
 }
 
-/** Compact read-only badge: ★ 4.5 (12). Renders nothing without a rating. */
+/** Compact inline rating: ★ 4.5 (12). Renders nothing without a rating. */
 export function RatingBadge({
   avgRating,
   ratingCount,
@@ -68,17 +68,17 @@ export function RatingBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium text-secondary",
+        "inline-flex items-center gap-1 text-xs font-medium text-secondary tabular-nums-price",
         className,
       )}
       title={`${avgRating} out of 5 from ${count} rating${count === 1 ? "" : "s"}`}
     >
-      <span className="text-amber-500" aria-hidden="true">
+      <span className="text-amber-600" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.5" className="size-3.5" aria-hidden="true">
           <path d="M11.5 2.5 14 7.6l5.6.8-4.05 3.9.95 5.6-5-2.6-5 2.6.95-5.6L3.3 8.4l5.6-.8z" />
         </svg>
       </span>
-      <span className="font-semibold">{avgRating.toFixed(1)}</span>
+      <span className="font-semibold text-foreground">{avgRating.toFixed(1)}</span>
       <span className="text-muted">({count})</span>
     </span>
   );

@@ -29,6 +29,7 @@ export interface LocalOrder {
   artisanRegion?: string | null;
   items: Array<{
     productId: string;
+    sku?: string | null;
     title: string;
     image: string | null;
     priceAmount: number;

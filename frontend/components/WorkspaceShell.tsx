@@ -19,7 +19,7 @@ type NavLinkItem = {
   icon: ReactNode;
 };
 
-function SidebarLinks({ mode }: { mode: "seller" | "admin" }) {
+function SidebarLinks({ mode, userUid }: { mode: "seller" | "admin"; userUid: string }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -165,6 +165,18 @@ function SidebarLinks({ mode }: { mode: "seller" | "admin" }) {
               </svg>
             ),
           },
+          {
+            id: "portfolio",
+            label: "Public Portfolio",
+            href: `/artisan/${userUid}`,
+            active: pathname === `/artisan/${userUid}`,
+            icon: (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true">
+                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            ),
+          },
         ];
 
   return (
@@ -219,7 +231,7 @@ function WorkspaceAuthGate({ mode }: { mode: "seller" | "admin" }) {
 
       <div className="flex flex-1 items-center justify-center px-4 py-12 pb-24">
         <div className="card w-full max-w-md p-7 sm:p-8">
-          <p className="text-xs font-medium uppercase tracking-wide text-accent-strong">
+          <p className="eyebrow text-accent-strong">
             {mode === "admin" ? "Super Admin Authorization" : "Artisan Workspace"}
           </p>
           <h1 className="heading mt-2 text-2xl text-foreground sm:text-3xl">
@@ -350,7 +362,7 @@ export function WorkspaceShell({
           </div>
 
           <Suspense fallback={null}>
-            <SidebarLinks mode={mode} />
+            <SidebarLinks mode={mode} userUid={user.uid} />
           </Suspense>
 
           <div className="space-y-1 border-t border-border pt-4">

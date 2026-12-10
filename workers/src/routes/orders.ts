@@ -129,6 +129,7 @@ function callerRole(order: Order, uid: string): "buyer" | "artisan" | null {
 interface PartySummary {
   uid: string;
   name: string;
+  storeName: string | null;
   photoUrl: string | null;
   /** Average rating + count, included only when the user has been rated. */
   avgRating: number | null;
@@ -140,17 +141,22 @@ function partySummary(user: User | null, fallbackUid: string): PartySummary {
     ? {
         uid: user.uid,
         name: user.name,
+        storeName: user.storeName ?? null,
         photoUrl: user.photoUrl,
         avgRating: user.avgRating ?? null,
         ratingCount: user.ratingCount ?? 0,
       }
-    : { uid: fallbackUid, name: "Unknown", photoUrl: null, avgRating: null, ratingCount: 0 };
+    : { uid: fallbackUid, name: "Unknown", storeName: null, photoUrl: null, avgRating: null, ratingCount: 0 };
 }
 
 function productSummary(product: (Product & { id: string }) | null, productId: string) {
   return product
     ? {
         id: product.id,
+        artisanId: product.artisanId,
+        artisanName: product.artisanName ?? null,
+        artisanStoreName: product.artisanStoreName ?? null,
+        sku: product.sku ?? null,
         title: product.title,
         images: product.images,
         status: product.status,

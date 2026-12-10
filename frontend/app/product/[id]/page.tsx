@@ -12,6 +12,8 @@ import { absoluteUrl } from "@/lib/seo";
 import { stripHtml } from "@/lib/html";
 import type { BidSummary, ProductDetail as ProductDetailData } from "@/types";
 
+export const dynamic = "force-dynamic";
+
 type ProductInitial = {
   productDetail: ProductDetailData;
   bidSummary: BidSummary | null;
@@ -44,7 +46,12 @@ function productSchema(data: ProductDetailData): Record<string, unknown> {
   const priceAmount = typeof product.priceAmount === "number" ? product.priceAmount : 0;
   const title = product.title || "Handcrafted piece";
   const category = product.category || "Other Handmade";
-  const artisanName = artisan?.name || "Handi Artisan";
+  const artisanName =
+    artisan?.storeName?.trim() ||
+    product.artisanStoreName?.trim() ||
+    artisan?.name ||
+    product.artisanName ||
+    "Handi Artisan";
   const soldOut =
     product.status !== "active" ||
     (product.productType === "ready_to_ship" && (product.quantityAvailable ?? 0) <= 0);
@@ -60,7 +67,7 @@ function productSchema(data: ProductDetailData): Record<string, unknown> {
       return url.startsWith("/") ? absoluteUrl(url) : url;
     }),
     category,
-    sku: product.id,
+    sku: product.sku?.trim() || product.id,
     url: productUrl,
     itemCondition: "https://schema.org/NewCondition",
     brand: {

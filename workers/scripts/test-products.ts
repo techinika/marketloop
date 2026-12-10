@@ -263,6 +263,7 @@ async function createListing(
   artisanToken: string,
   body: {
     title: string;
+    sku?: string | null;
     category?: string;
     priceAmount: number;
     priceCurrency?: "RWF" | "USD";
@@ -285,6 +286,7 @@ async function createListing(
       headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         title: body.title,
+        ...(body.sku !== undefined ? { sku: body.sku } : {}),
         description: `Description for ${body.title}.`,
         category: body.category ?? "Pottery",
         priceAmount: body.priceAmount,
@@ -1053,8 +1055,66 @@ async function main(): Promise<void> {
     const emptyRichBioBody = (await emptyRichBio.json()) as { user: { storeBio: string | null } };
     assert(emptyRichBioBody.user.storeBio === null, "empty rich HTML storeBio should normalize to null");
 
+    // 14. SKU tracking, SKU search, creator attribution, and immutable artisanId.
+    const skuItem = await createListing(env, artisanToken, {
+      title: "Terra Water Vessel",
+      sku: "HND-POT-8841",
+      category: "Pottery",
+      priceAmount: 32000,
+      productType: "ready_to_ship",
+      quantityAvailable: 4,
+    });
+    assert(skuItem.sku === "HND-POT-8841", "SKU not persisted on create");
+    assert(skuItem.artisanId === "artisan-1" && skuItem.artisanName === "Test Artisan", "creator attribution missing on create");
+
+    const skuFeed = await app.request("/products?search=HND-POT-8841", {}, env);
+    assert(skuFeed.status === 200, `SKU search failed: ${skuFeed.status}`);
+    const skuFeedBody = (await skuFeed.json()) as { products: Array<Product & { id: string }> };
+    assert(
+      skuFeedBody.products.length === 1 && skuFeedBody.products[0]!.id === skuItem.id,
+      `expected exact SKU match, got ${JSON.stringify(skuFeedBody.products.map((p) => p.sku))}`,
+    );
+    assert(skuFeedBody.products[0]!.artisanName === "Test Artisan", "feed card missing artisanName");
+    assert(skuFeedBody.products[0]!.artisanStoreName === "Umunezero Handicrafts", "feed card missing artisanStoreName");
+
+    const badSku = await app.request(
+      `/products/${skuItem.id}`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ sku: "INVALID SKU WITH SPACES!" }),
+      },
+      env,
+    );
+    assert(badSku.status === 400, `expected 400 for malformed SKU, got ${badSku.status}`);
+
+    const artisanTamper = await app.request(
+      `/products/${skuItem.id}`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ artisanId: "buyer-1" }),
+      },
+      env,
+    );
+    assert(artisanTamper.status === 400, `expected 400 when attempting to reassign artisanId, got ${artisanTamper.status}`);
+
+    const skuUpdated = await app.request(
+      `/products/${skuItem.id}`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${artisanToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ sku: "HND-POT-9902" }),
+      },
+      env,
+    );
+    assert(skuUpdated.status === 200, `SKU update failed: ${skuUpdated.status}`);
+    const newSkuSearch = await app.request("/products?search=HND-POT-9902", {}, env);
+    const newSkuBody = (await newSkuSearch.json()) as { products: Array<Product & { id: string }> };
+    assert(newSkuBody.products.length === 1 && newSkuBody.products[0]!.sku === "HND-POT-9902", "updated SKU search mismatch");
+
     console.log(
-      "PRODUCT TESTS PASSED (auth on create/presign, validation, public feed + filters (type/tags/materials/region/search/price/sort), detail with artisan info, artisan-only patch, per-type PATCH rules, artisan storefront + featured list, removed hides, presign batch + limits, media serving, rich HTML sanitization + telemetry header)",
+      "PRODUCT TESTS PASSED (auth on create/presign, validation, public feed + filters (type/tags/materials/region/search/price/sort), detail with artisan info, artisan-only patch, per-type PATCH rules, artisan storefront + featured list, removed hides, presign batch + limits, media serving, rich HTML sanitization + telemetry header, SKU tracking & creator attribution)",
     );
   } finally {
     jwksServer.close();

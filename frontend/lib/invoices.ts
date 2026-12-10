@@ -10,6 +10,7 @@ import type {
 
 export interface InvoiceLineItem {
   productId: string;
+  sku?: string | null;
   title: string;
   image?: string | null;
   quantity: number;
@@ -119,6 +120,7 @@ export function invoiceFromLocalOrder(
     },
     items: order.items.map((item) => ({
       productId: item.productId,
+      sku: item.sku ?? null,
       title: item.title,
       image: item.image,
       quantity: item.quantity,
@@ -168,14 +170,19 @@ export function invoiceFromOrderDetail(
       deliveryInstructions: plainTextOrNull(order.deliveryInstructions),
     },
     seller: {
-      storeName: storefront?.storeName?.trim() || artisan.name,
-      artisanName: artisan.name,
+      storeName:
+        storefront?.storeName?.trim() ||
+        artisan.storeName?.trim() ||
+        product?.artisanStoreName?.trim() ||
+        artisan.name,
+      artisanName: artisan.name || product?.artisanName || "Artisan",
       logoUrl: storefront?.photoUrl ?? artisan.photoUrl,
       region: storefront?.storeRegion ?? null,
     },
     items: [
       {
         productId: order.productId,
+        sku: product?.sku ?? null,
         title: product?.title ?? "Handcrafted piece",
         image: product?.images?.[0] ?? null,
         quantity: qty,
@@ -230,6 +237,7 @@ export function invoiceFromAdminDetail(detail: AdminOrderDetail): InvoiceData {
     items: [
       {
         productId: order.productId,
+        sku: product?.sku ?? null,
         title: product?.title ?? "Handcrafted piece",
         image: product?.images?.[0] ?? null,
         quantity: qty,

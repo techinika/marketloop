@@ -86,7 +86,7 @@ export function InvoiceSheet({ invoice }: { invoice: InvoiceData }) {
           </p>
           <span
             className={cn(
-              "mt-2 inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+              "mt-2 inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide",
               statusMeta.cls,
             )}
           >
@@ -170,6 +170,12 @@ export function InvoiceSheet({ invoice }: { invoice: InvoiceData }) {
                         <p className="font-semibold text-[#1C1917]">{item.title}</p>
                         <p className="text-[11px] text-[#78716C]">
                           By {invoice.seller.storeName}
+                          {item.sku ? (
+                            <>
+                              {" · "}
+                              <span className="font-mono text-[#57534E]">SKU {item.sku}</span>
+                            </>
+                          ) : null}
                         </p>
                         {item.note && (
                           <p className="mt-1 text-xs italic text-[#57534E]">

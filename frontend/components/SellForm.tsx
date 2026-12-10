@@ -2,21 +2,38 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
-import { formatPrice, mediaUrl } from "@/lib/publicApi";
+import { ApiError, formatPrice, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
-import { fileToDataUrl, saveLocalListing } from "@/lib/localMarket";
+import {
+  fileToDataUrl,
+  getLocalStorefrontProfile,
+  saveLocalListing,
+} from "@/lib/localMarket";
 import { createProduct } from "@/lib/products";
 import { prepareImageFile, presignUploads, uploadToPresignedUrl } from "@/lib/upload";
 import { CATEGORIES, type Currency, type DeliveryFeePayer, type Product, type ProductType } from "@/types";
 import { cn } from "@/lib/cn";
 import { sanitizeDescription, stripHtml } from "@/lib/html";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { useToast } from "@/components/ui/Toast";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGES = 4;
 const IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
+const SKU_RE = /^[A-Za-z0-9._/-]+$/;
+
+function generateSkuCode(category: string): string {
+  const prefix =
+    category
+      .replace(/[^A-Za-z]/g, "")
+      .slice(0, 3)
+      .toUpperCase() || "ART";
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `HND-${prefix}-${suffix}`;
+}
 
 interface SelectedPhoto {
   id: string;
@@ -26,11 +43,13 @@ interface SelectedPhoto {
 }
 
 export function SellForm() {
+  const router = useRouter();
   const { toast } = useToast();
   const { user, firebaseUser } = useSession();
   const userUid = firebaseUser?.uid ?? null;
 
   const [title, setTitle] = useState("");
+  const [sku, setSku] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<string>(CATEGORIES[0]);
   const [priceAmount, setPriceAmount] = useState("");
@@ -89,6 +108,10 @@ export function SellForm() {
     const stock = Math.max(1, Math.round(Number(quantityAvailable) || 1));
     const days = Math.max(1, Math.min(365, Math.round(Number(productionTimeDays) || 7)));
 
+    const cleanSku = sku.trim();
+    if (cleanSku && (cleanSku.length > 64 || !SKU_RE.test(cleanSku))) {
+      return setError("SKU / barcode can only contain letters, numbers, '.', '-', '_', or '/' (max 64 characters).");
+    }
     if (!title.trim()) return setError("Please give your piece a title.");
     if (!stripHtml(description)) return setError("Please add a short description.");
     if (!Number.isFinite(price) || price <= 0) return setError("Please enter a valid price.");
@@ -101,8 +124,13 @@ export function SellForm() {
       .filter(Boolean)
       .slice(0, 12);
 
+    const localProfile = getLocalStorefrontProfile();
+    const creatorName = user?.name?.trim() || localProfile?.artisanName?.trim() || "Artisan Studio";
+    const creatorStoreName = localProfile?.storeName?.trim() || creatorName;
+
     setSubmitting(true);
     try {
+      let fallbackReason: string | null = null;
       // Attempt authenticated backend upload & save when signed in and API is reachable.
       if (userUid && photos.every((p) => p.file)) {
         try {
@@ -111,6 +139,7 @@ export function SellForm() {
           await Promise.all(uploads.map((u, i) => uploadToPresignedUrl(u, files[i]!)));
           const product = await createProduct({
             title: title.trim(),
+            sku: cleanSku || null,
             description: htmlDescription,
             category,
             priceAmount: price,
@@ -132,27 +161,45 @@ export function SellForm() {
             customizationOptions: [],
             allowsReferenceUpload: false,
           });
-          setCreated(product);
+          setCreated({
+            ...product,
+            artisanName: product.artisanName ?? creatorName,
+            artisanStoreName: product.artisanStoreName ?? creatorStoreName,
+          });
+          router.refresh();
           toast({ title: "Craft published", description: `${product.title} is now live.` });
           return;
-        } catch {
-          // Fall through seamlessly to local-first studio storage when backend/R2 is offline.
+        } catch (apiErr) {
+          if (apiErr instanceof ApiError && apiErr.status >= 400 && apiErr.status < 500) {
+            setError(apiErr.message);
+            return;
+          }
+          fallbackReason =
+            apiErr instanceof Error ? apiErr.message : "Cloud storage temporarily unavailable";
         }
       }
 
       const now = new Date().toISOString();
+      const titleTokens = title
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .map((w) => w.replace(/[^a-z0-9]/g, ""))
+        .filter((w) => w.length >= 2);
+      if (cleanSku) {
+        titleTokens.push(cleanSku.toLowerCase());
+      }
+
       const localProduct: Product = {
         id: `local-${Date.now().toString(36)}`,
         artisanId: user?.uid ?? "local-studio",
+        artisanName: creatorName,
+        artisanStoreName: creatorStoreName,
         title: title.trim(),
+        sku: cleanSku || null,
         description: htmlDescription,
         category,
-        titleKeywords: title
-          .trim()
-          .toLowerCase()
-          .split(/\s+/)
-          .map((w) => w.replace(/[^a-z0-9]/g, ""))
-          .filter((w) => w.length >= 2),
+        titleKeywords: Array.from(new Set(titleTokens)),
         priceAmount: price,
         priceCurrency,
         isNegotiable: false,
@@ -184,9 +231,12 @@ export function SellForm() {
 
       saveLocalListing(localProduct);
       setCreated(localProduct);
+      router.refresh();
       toast({
-        title: "Craft published",
-        description: `${localProduct.title} is live in the marketplace.`,
+        title: fallbackReason ? "Published to studio preview" : "Craft published",
+        description: fallbackReason
+          ? `${localProduct.title} is visible in your browser (${fallbackReason}).`
+          : `${localProduct.title} is live in the marketplace.`,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not publish listing. Please try again.");
@@ -199,9 +249,7 @@ export function SellForm() {
     return (
       <div className="flex justify-center py-8">
         <div className="card w-full max-w-lg p-8 text-center">
-          <p className="text-xs font-medium uppercase tracking-wide text-accent-strong">
-            Published
-          </p>
+          <p className="eyebrow text-accent-strong">Published</p>
           <h2 className="heading mt-2 text-2xl text-foreground">
             Your craft is live
           </h2>
@@ -211,9 +259,15 @@ export function SellForm() {
               {formatPrice(created.priceAmount, created.priceCurrency)}
             </span>
           </p>
+          {created.sku && (
+            <p className="mt-1.5 font-mono text-xs text-muted">SKU {created.sku}</p>
+          )}
           <div className="mt-7 flex flex-wrap justify-center gap-3">
             <Link href={`/product/${created.id}`} className="btn btn-primary">
               View listing
+            </Link>
+            <Link href="/explore" className="btn btn-secondary">
+              View on Discover
             </Link>
             <button
               type="button"
@@ -231,7 +285,10 @@ export function SellForm() {
               {copied ? "Copied link" : "Share link"}
             </button>
           </div>
-          <div className="mt-7 flex justify-center gap-6 text-sm">
+          <div className="mt-7 flex flex-wrap justify-center gap-6 text-sm">
+            <Link href={`/artisan/${created.artisanId}`} className="font-medium text-accent hover:underline">
+              Public portfolio
+            </Link>
             <Link href="/sell/my-listings" className="font-medium text-accent hover:underline">
               My listings
             </Link>
@@ -240,6 +297,7 @@ export function SellForm() {
               onClick={() => {
                 setCreated(null);
                 setTitle("");
+                setSku("");
                 setDescription("");
                 setPriceAmount("");
                 setPhotos([]);
@@ -317,22 +375,23 @@ export function SellForm() {
             <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {photos.map((photo, index) => (
                 <li key={photo.id} className="group relative overflow-hidden rounded-xl border border-border bg-surface-muted">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <SafeImage
                     src={mediaUrl(photo.previewUrl)}
-                    alt=""
+                    alt={`Craft photo ${index + 1}`}
+                    width={320}
+                    height={240}
                     className="aspect-[4/3] w-full object-cover"
                   />
                   <button
                     type="button"
                     aria-label="Remove photo"
                     onClick={() => removePhoto(photo.id)}
-                    className="absolute right-1.5 top-1.5 flex size-7 items-center justify-center rounded-full bg-surface/90 text-xs font-medium text-foreground shadow-soft hover:text-danger"
+                    className="absolute right-1.5 top-1.5 flex size-7 items-center justify-center rounded-md bg-surface/90 text-xs font-medium text-foreground shadow-soft hover:text-danger"
                   >
                     ✕
                   </button>
                   {index === 0 && (
-                    <span className="absolute bottom-1.5 left-1.5 rounded bg-surface/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                    <span className="absolute bottom-1.5 left-1.5 rounded-md bg-surface/90 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-foreground">
                       Cover
                     </span>
                   )}
@@ -391,6 +450,32 @@ export function SellForm() {
                   className="field w-full"
                 />
               </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="field-label mb-0" htmlFor="sell-sku">
+                  SKU / Barcode (optional)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setSku(generateSkuCode(category))}
+                  className="text-xs font-medium text-accent hover:underline"
+                >
+                  Auto-generate SKU
+                </button>
+              </div>
+              <input
+                id="sell-sku"
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                maxLength={64}
+                placeholder="e.g. HND-BSK-1042 or EAN/UPC barcode"
+                className="field mt-1.5 w-full font-mono text-sm"
+              />
+              <p className="mt-1 text-xs text-muted">
+                Printed on invoices and searchable in your inventory &amp; marketplace.
+              </p>
             </div>
 
             <div>

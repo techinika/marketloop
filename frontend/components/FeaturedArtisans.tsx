@@ -1,9 +1,9 @@
-import Image from "next/image";
 import Link from "next/link";
 
 import { RatingBadge } from "@/components/ui/Rating";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { stripHtml } from "@/lib/html";
-import { isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { mediaUrl } from "@/lib/publicApi";
 import type { ArtisanStorefront } from "@/types";
 
 function initials(name: string): string {
@@ -22,32 +22,33 @@ export function ArtisanCard({ artisan }: { artisan: ArtisanStorefront }) {
   return (
     <Link
       href={`/artisan/${artisan.uid}`}
-      className="card-interactive flex flex-col gap-4 p-6"
+      className="card-interactive group flex flex-col gap-4 p-6"
     >
       <div className="flex items-center gap-3.5">
         {resolvedPhoto ? (
-          <Image
-            src={resolvedPhoto}
-            alt={shopName}
-            width={48}
-            height={48}
-            unoptimized={isInlineMedia(resolvedPhoto)}
-            className="size-12 shrink-0 rounded-full border border-border object-cover"
-          />
+          <div className="relative size-12 shrink-0 overflow-hidden rounded-full border border-border bg-surface-muted">
+            <SafeImage
+              src={resolvedPhoto}
+              alt={shopName}
+              fill
+              sizes="48px"
+              className="object-cover"
+            />
+          </div>
         ) : (
           <span
             aria-hidden="true"
-            className="flex size-12 shrink-0 items-center justify-center rounded-full bg-surface-muted text-sm font-semibold text-foreground"
+            className="flex size-12 shrink-0 items-center justify-center rounded-full border border-border bg-surface-muted text-sm font-semibold text-foreground"
           >
             {initials(shopName)}
           </span>
         )}
-        <div className="min-w-0">
-          <p className="flex items-center gap-1.5 truncate text-base font-medium text-foreground">
-            {shopName}
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 truncate text-base font-semibold text-foreground group-hover:underline">
+            <span className="truncate">{shopName}</span>
             {artisan.isVerifiedSeller && (
               <span
-                className="text-accent"
+                className="shrink-0 text-accent"
                 title="Verified artisan"
                 aria-label="Verified artisan"
               >
@@ -57,21 +58,31 @@ export function ArtisanCard({ artisan }: { artisan: ArtisanStorefront }) {
               </span>
             )}
           </p>
-          {artisan.storeRegion && (
-            <p className="truncate text-xs text-muted">{artisan.storeRegion}</p>
-          )}
+          <p className="truncate text-xs text-muted">
+            {artisan.storeRegion || "Artisan Studio"}
+            {artisan.name && artisan.name !== shopName ? ` · ${artisan.name}` : ""}
+          </p>
         </div>
       </div>
 
-      {bioPreview && (
+      {bioPreview ? (
         <p className="line-clamp-2 text-sm leading-6 text-secondary">{bioPreview}</p>
+      ) : (
+        <p className="text-sm italic text-muted">
+          View handmade works and studio portfolio.
+        </p>
       )}
 
-      <div className="mt-auto flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
+      <div className="mt-auto flex items-center justify-between gap-3 border-t border-border pt-3.5 text-xs text-muted">
         <span className="truncate">
-          {artisan.specialties.slice(0, 2).join(" · ") || "Handcraft Studio"}
+          {artisan.specialties.slice(0, 2).join(" · ") || "Craft Portfolio"}
         </span>
-        <RatingBadge avgRating={artisan.avgRating} ratingCount={artisan.ratingCount} />
+        <div className="flex items-center gap-2 shrink-0">
+          <RatingBadge avgRating={artisan.avgRating} ratingCount={artisan.ratingCount} />
+          <span className="font-medium text-accent group-hover:translate-x-0.5 transition-transform">
+            Portfolio →
+          </span>
+        </div>
       </div>
     </Link>
   );
@@ -80,15 +91,16 @@ export function ArtisanCard({ artisan }: { artisan: ArtisanStorefront }) {
 export function FeaturedArtisans({ artisans }: { artisans: ArtisanStorefront[] }) {
   if (artisans.length === 0) return null;
   return (
-    <section id="artisans" className="border-t border-border bg-surface py-16">
+    <section id="artisans" className="border-t border-border bg-surface py-16 sm:py-20">
       <div className="container-page">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h2 className="heading text-3xl text-foreground sm:text-4xl">
-              Meet the makers
+            <p className="eyebrow">Named makers</p>
+            <h2 className="heading mt-2 text-3xl text-foreground sm:text-4xl">
+              Meet the artisans
             </h2>
             <p className="mt-2 max-w-xl text-base text-secondary">
-              Every piece comes directly from a named artisan studio.
+              Explore each maker&apos;s public craft portfolio and commission directly from their studio.
             </p>
           </div>
           <Link href="/artisan" className="btn btn-secondary">

@@ -1,11 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { categoryToSlug } from "@/lib/categoryMeta";
 import {
   fetchMyBid,
@@ -22,6 +21,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ProductDetailSkeleton } from "@/components/ui/Skeleton";
 import { RatingBadge } from "@/components/ui/Rating";
 import { RichText } from "@/components/ui/RichText";
+import { SafeImage } from "@/components/ui/SafeImage";
 
 export function ProductDetail({
   initial = null,
@@ -156,7 +156,14 @@ export function ProductDetail({
   const { product, artisan } = data;
   const images = Array.isArray(product.images) ? product.images : [];
   const image = images[selectedImage];
-  const artisanName = artisan?.name?.trim() || "Artisan";
+  // Permanent creator attribution regardless of reservation/purchase state.
+  const creatorStudio =
+    artisan?.storeName?.trim() ||
+    product.artisanStoreName?.trim() ||
+    artisan?.name?.trim() ||
+    product.artisanName?.trim() ||
+    "Artisan Studio";
+  const creatorPerson = artisan?.name?.trim() || product.artisanName?.trim() || creatorStudio;
   const isOwn = user !== null && product.artisanId === user.uid;
   const isRts = product.productType === "ready_to_ship";
   const maxStock =
@@ -200,7 +207,7 @@ export function ProductDetail({
   };
 
   return (
-    <div className="container-page py-8 pb-24 sm:py-12 lg:pb-12">
+    <div className="container-page py-8 pb-24 sm:py-12 lg:pb-16">
       {!initial && (
         <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
           <Link href="/explore" className="hover:text-foreground">
@@ -217,21 +224,15 @@ export function ProductDetail({
         {/* Gallery */}
         <div className="fade-in-up">
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-border bg-surface-muted">
-            {image ? (
-              <Image
-                src={mediaUrl(image)}
-                alt={product.title}
-                fill
-                sizes="(max-width: 1024px) 100vw, 55vw"
-                priority
-                unoptimized={isInlineMedia(mediaUrl(image))}
-                className="object-cover"
-              />
-            ) : (
-              <div className="flex size-full items-center justify-center text-sm text-muted">
-                No image
-              </div>
-            )}
+            <SafeImage
+              src={image ? mediaUrl(image) : null}
+              alt={product.title}
+              fill
+              sizes="(max-width: 1024px) 100vw, 55vw"
+              priority
+              className="object-cover"
+              fallbackLabel={product.category}
+            />
           </div>
           {images.length > 1 && (
             <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
@@ -250,11 +251,10 @@ export function ProductDetail({
                         : "border-border opacity-70 hover:opacity-100",
                     )}
                   >
-                    <Image
+                    <SafeImage
                       src={thumbSrc}
                       alt=""
                       fill
-                      unoptimized={isInlineMedia(thumbSrc)}
                       sizes="64px"
                       className="object-cover"
                     />
@@ -275,7 +275,7 @@ export function ProductDetail({
         {/* Sticky Purchase & Details Panel */}
         <div className="flex flex-col gap-6 lg:sticky lg:top-24">
           <div>
-            <p className="text-xs font-medium tracking-wide text-muted">
+            <p className="eyebrow">
               {product.category}
               {product.region ? ` · ${product.region}` : ""}
               {` · ${availabilityLabel}`}
@@ -283,7 +283,17 @@ export function ProductDetail({
             <h1 className="heading mt-2 text-2xl text-foreground sm:text-3xl">
               {product.title}
             </h1>
-            <div className="mt-3 flex flex-wrap items-baseline gap-3">
+            <p className="mt-1.5 text-sm text-secondary">
+              Created by{" "}
+              <Link
+                href={`/artisan/${product.artisanId}`}
+                className="font-medium text-foreground underline underline-offset-4 hover:text-accent"
+              >
+                {creatorStudio}
+              </Link>
+              {creatorPerson !== creatorStudio ? ` (${creatorPerson})` : ""}
+            </p>
+            <div className="mt-4 flex flex-wrap items-baseline gap-3">
               <p className="tabular-nums-price text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
                 {formatPrice(product.priceAmount, product.priceCurrency)}
               </p>
@@ -392,7 +402,7 @@ export function ProductDetail({
                   </button>
                 </div>
                 <p className="text-center text-xs text-muted">
-                  Escrow protected — the artisan is paid after your piece arrives.
+                  Escrow protected — {creatorStudio} is paid once your piece arrives.
                 </p>
               </div>
             ) : isBiddable ? (
@@ -471,67 +481,81 @@ export function ProductDetail({
                   ? "This craft is currently sold out."
                   : isMtoPaused
                     ? "This artisan is currently fully booked for new commissions."
-                    : "This item is no longer available."}
+                    : "This piece has been commissioned or reserved."}
               </p>
             )}
 
             {error && <p className="mt-3 text-sm text-danger">{error}</p>}
           </div>
 
-          {/* Description */}
+          {/* Description & Craft Specifications */}
           <section className="border-t border-border pt-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-              About this craft
-            </h2>
+            <h2 className="eyebrow">About this craft</h2>
             <RichText html={product.description ?? ""} className="mt-2.5 text-sm leading-6 text-secondary" />
-            {(product.materials?.length || product.conditionNote) && (
-              <dl className="mt-4 space-y-1.5 text-xs text-muted">
+            {(product.materials?.length || product.conditionNote || product.sku) && (
+              <dl className="mt-4 grid gap-2 rounded-xl border border-border bg-surface p-4 text-xs">
+                {product.sku && (
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-muted">SKU / Reference</dt>
+                    <dd className="font-mono font-medium text-foreground tabular-nums-price">
+                      {product.sku}
+                    </dd>
+                  </div>
+                )}
                 {product.materials && product.materials.length > 0 && (
-                  <div className="flex gap-2">
-                    <dt className="font-medium text-foreground">Materials:</dt>
-                    <dd>{product.materials.join(", ")}</dd>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-muted">Materials</dt>
+                    <dd className="text-right font-medium text-foreground">
+                      {product.materials.join(", ")}
+                    </dd>
                   </div>
                 )}
                 {product.conditionNote && (
-                  <div className="flex gap-2">
-                    <dt className="font-medium text-foreground">Craft note:</dt>
-                    <dd>{product.conditionNote}</dd>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-muted">Craftsmanship note</dt>
+                    <dd className="text-right font-medium text-foreground">
+                      {product.conditionNote}
+                    </dd>
                   </div>
                 )}
               </dl>
             )}
           </section>
 
-          {/* Artisan Card */}
+          {/* Creator Provenance Portfolio Card */}
           <Link
-            href={`/artisan/${artisan.uid}`}
+            href={`/artisan/${product.artisanId}`}
             className="card-interactive flex items-center gap-3.5 p-4"
           >
             {artisan.photoUrl ? (
-              <Image
-                src={mediaUrl(artisan.photoUrl)}
-                alt={artisanName}
-                width={44}
-                height={44}
-                unoptimized={isInlineMedia(mediaUrl(artisan.photoUrl))}
-                className="size-11 shrink-0 rounded-full border border-border object-cover"
-              />
+              <div className="relative size-12 shrink-0 overflow-hidden rounded-full border border-border bg-surface-muted">
+                <SafeImage
+                  src={mediaUrl(artisan.photoUrl)}
+                  alt={creatorStudio}
+                  fill
+                  sizes="48px"
+                  className="object-cover"
+                />
+              </div>
             ) : (
-              <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent-strong">
-                {artisanName.slice(0, 1).toUpperCase()}
+              <div className="flex size-12 shrink-0 items-center justify-center rounded-full border border-border bg-accent-soft text-sm font-semibold text-accent-strong">
+                {creatorStudio.slice(0, 1).toUpperCase()}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-foreground">{artisanName}</p>
+              <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                Creator Portfolio
+              </p>
+              <p className="truncate text-sm font-semibold text-foreground">{creatorStudio}</p>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                 <RatingBadge avgRating={artisan.avgRating} ratingCount={artisan.ratingCount} />
                 {artisan.verificationStatus === "verified" && (
-                  <span>· Verified artisan</span>
+                  <span>· Verified maker</span>
                 )}
               </div>
             </div>
-            <span className="shrink-0 text-sm font-medium text-accent">
-              Visit studio →
+            <span className="shrink-0 text-sm font-medium text-accent whitespace-nowrap">
+              View portfolio →
             </span>
           </Link>
         </div>

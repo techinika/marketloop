@@ -1,10 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/api";
+import { formatPrice, mediaUrl } from "@/lib/api";
 import { stripHtml } from "@/lib/html";
 import { useSession } from "@/components/SessionContext";
 import {
@@ -38,26 +37,27 @@ import { StepTracker } from "@/components/ui/StepTracker";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RatingBadge, StarRating } from "@/components/ui/Rating";
 import { RichText } from "@/components/ui/RichText";
+import { SafeImage } from "@/components/ui/SafeImage";
 
-const STATUS_BADGE: Record<Order["escrowStatus"], { label: string; cls: string }> = {
-  pending_payment: { label: "Awaiting payment", cls: "badge-warning" },
-  held: { label: "Paid — held in escrow", cls: "badge-info" },
-  released: { label: "Escrow released", cls: "badge-success" },
-  refunded: { label: "Refunded", cls: "badge-neutral" },
-  refund_requested: { label: "Refund requested", cls: "badge-warning" },
-  failed: { label: "Payment failed", cls: "badge-danger" },
+const STATUS_STAMP: Record<Order["escrowStatus"], { label: string; cls: string }> = {
+  pending_payment: { label: "Awaiting payment", cls: "border-warning/30 bg-warning-soft text-warning" },
+  held: { label: "Paid — held in escrow", cls: "border-info/30 bg-info-soft text-info" },
+  released: { label: "Escrow released", cls: "border-success/30 bg-success-soft text-success" },
+  refunded: { label: "Refunded", cls: "border-border bg-surface-muted text-secondary" },
+  refund_requested: { label: "Refund requested", cls: "border-warning/30 bg-warning-soft text-warning" },
+  failed: { label: "Payment failed", cls: "border-danger/30 bg-danger-soft text-danger" },
 };
 
-const PROD_BADGE: Record<ProductionStatus, { label: string; cls: string }> = {
-  pending_deposit: { label: "Pending deposit", cls: "badge-warning" },
-  in_production: { label: "In production", cls: "badge-info" },
-  ready_for_delivery: { label: "Ready for delivery", cls: "badge-success" },
-  awaiting_final_payment: { label: "Awaiting final payment", cls: "badge-warning" },
-  awaiting_delivery: { label: "Awaiting delivery", cls: "badge-success" },
-  cancelled_by_mutual_agreement: { label: "Cancelled (mutual)", cls: "badge-neutral" },
-  cancelled_forfeited: { label: "Cancelled — deposit forfeited", cls: "badge-danger" },
-  released: { label: "Completed", cls: "badge-success" },
-  refunded: { label: "Refunded", cls: "badge-neutral" },
+const PROD_STAMP: Record<ProductionStatus, { label: string; cls: string }> = {
+  pending_deposit: { label: "Pending deposit", cls: "border-warning/30 bg-warning-soft text-warning" },
+  in_production: { label: "In production", cls: "border-info/30 bg-info-soft text-info" },
+  ready_for_delivery: { label: "Ready for delivery", cls: "border-success/30 bg-success-soft text-success" },
+  awaiting_final_payment: { label: "Awaiting final payment", cls: "border-warning/30 bg-warning-soft text-warning" },
+  awaiting_delivery: { label: "Awaiting delivery", cls: "border-success/30 bg-success-soft text-success" },
+  cancelled_by_mutual_agreement: { label: "Cancelled (mutual)", cls: "border-border bg-surface-muted text-secondary" },
+  cancelled_forfeited: { label: "Cancelled — deposit forfeited", cls: "border-danger/30 bg-danger-soft text-danger" },
+  released: { label: "Completed", cls: "border-success/30 bg-success-soft text-success" },
+  refunded: { label: "Refunded", cls: "border-border bg-surface-muted text-secondary" },
 };
 
 function useCountdown(deadline: string): string {
@@ -409,7 +409,7 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
   // Order carries the listing kind at purchase time; the detail's `product` is
   // a reduced summary shape without productType.
   const isRTS = order.productType === "ready_to_ship";
-  const meta = STATUS_BADGE[order.escrowStatus];
+  const meta = STATUS_STAMP[order.escrowStatus];
   const isBuyer = user.uid === order.buyerId;
   const isArtisan = user.uid === order.artisanId;
   const hasDispute = order.hasDispute === true;
@@ -450,13 +450,24 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={cn("badge", meta.cls)}>{meta.label}</span>
+            <span className={cn("inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium", meta.cls)}>
+              {meta.label}
+            </span>
             {order.productionStatus && (
-              <span className={cn("badge", PROD_BADGE[order.productionStatus].cls)}>
-                {PROD_BADGE[order.productionStatus].label}
+              <span
+                className={cn(
+                  "inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium",
+                  PROD_STAMP[order.productionStatus].cls,
+                )}
+              >
+                {PROD_STAMP[order.productionStatus].label}
               </span>
             )}
-            {hasDispute && <span className="badge badge-danger">Under review</span>}
+            {hasDispute && (
+              <span className="inline-flex items-center rounded-md border border-danger/30 bg-danger-soft px-2.5 py-0.5 text-xs font-medium text-danger">
+                Under review
+              </span>
+            )}
           </div>
           {order.escrowStatus === "held" && !hasDispute && (
             <span className="text-xs text-muted">
@@ -484,20 +495,15 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
 
         {product && (
           <div className="mt-6 flex items-center gap-4">
-            {product.images[0] ? (
-              <Image
-                src={mediaUrl(product.images[0])}
+            <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-border bg-surface-muted">
+              <SafeImage
+                src={product.images[0] ? mediaUrl(product.images[0]) : null}
                 alt={product.title}
-                width={64}
-                height={64}
-                unoptimized={isInlineMedia(mediaUrl(product.images[0]))}
-                className="size-16 rounded-xl object-cover"
+                fill
+                sizes="64px"
+                className="object-cover"
               />
-            ) : (
-              <div className="flex size-16 items-center justify-center rounded-xl bg-surface-muted text-xs text-muted">
-                No image
-              </div>
-            )}
+            </div>
             <div className="min-w-0">
               <Link
                 href={`/product/${product.id}`}
@@ -506,8 +512,23 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
                 {product.title}
               </Link>
               <p className="mt-0.5 text-xs text-muted">
-                Sold by {artisan.name} · Purchased by {buyer.name}
+                Created by{" "}
+                <Link
+                  href={`/artisan/${order.artisanId}`}
+                  className="font-medium text-secondary hover:text-foreground hover:underline"
+                >
+                  {sellerStorefront?.storeName?.trim() ||
+                    artisan.storeName?.trim() ||
+                    product.artisanStoreName?.trim() ||
+                    artisan.name}
+                </Link>
+                {" · "}Purchased by {buyer.name}
               </p>
+              {(product.sku || fullProduct?.sku) && (
+                <p className="mt-0.5 font-mono text-[11px] uppercase text-secondary">
+                  SKU {product.sku || fullProduct?.sku}
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -560,14 +581,15 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
                       <dt className="text-secondary">{opt?.label ?? "Customization"}</dt>
                       <dd className="text-right font-medium text-foreground">
                         {isImage ? (
-                          <Image
-                            src={mediaUrl(resp.value)}
-                            alt={opt?.label ?? "Reference"}
-                            width={64}
-                            height={64}
-                            unoptimized={isInlineMedia(mediaUrl(resp.value))}
-                            className="ml-auto size-16 rounded-lg object-cover"
-                          />
+                          <div className="relative ml-auto size-16 overflow-hidden rounded-lg border border-border bg-surface-muted">
+                            <SafeImage
+                              src={mediaUrl(resp.value)}
+                              alt={opt?.label ?? "Reference"}
+                              fill
+                              sizes="64px"
+                              className="object-cover"
+                            />
+                          </div>
                         ) : (
                           <span className="whitespace-pre-wrap">{resp.value}</span>
                         )}
@@ -580,14 +602,15 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
             {order.referenceImageUrl && (
               <div className="mt-3">
                 <p className="text-xs font-medium text-secondary">Reference image</p>
-                <Image
-                  src={mediaUrl(order.referenceImageUrl)}
-                  alt="Reference"
-                  width={160}
-                  height={160}
-                  unoptimized={isInlineMedia(mediaUrl(order.referenceImageUrl))}
-                  className="mt-1.5 h-32 w-32 rounded-lg object-cover"
-                />
+                <div className="relative mt-1.5 h-32 w-32 overflow-hidden rounded-lg border border-border bg-surface-muted">
+                  <SafeImage
+                    src={mediaUrl(order.referenceImageUrl)}
+                    alt="Reference"
+                    fill
+                    sizes="128px"
+                    className="object-cover"
+                  />
+                </div>
               </div>
             )}
             {order.customRequestNote && (

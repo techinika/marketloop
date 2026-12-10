@@ -18,6 +18,7 @@ import { useSession } from "@/components/SessionContext";
 import type { DashboardOrder } from "@/types";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RichText } from "@/components/ui/RichText";
+import { SafeImage } from "@/components/ui/SafeImage";
 import { useToast } from "@/components/ui/Toast";
 
 function formatDate(iso: string): string {
@@ -148,35 +149,57 @@ export default function BuyerOrdersPage() {
               </div>
 
               <ul className="mt-3.5 space-y-2.5">
-                {order.items.map((item, i) => (
-                  <li key={`${item.productId}-${i}`} className="flex items-center gap-3">
-                    {item.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={mediaUrl(item.image)}
-                        alt={item.title}
-                        className="h-12 w-14 shrink-0 rounded-lg border border-border object-cover"
-                      />
-                    ) : (
-                      <div className="h-12 w-14 shrink-0 rounded-lg bg-surface-muted" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <Link
-                        href={`/product/${item.productId}`}
-                        className="block truncate text-sm font-medium text-foreground hover:underline"
-                      >
-                        {item.title}
-                      </Link>
-                      <p className="text-xs text-muted">
-                        Qty {item.quantity}
-                        {item.note && stripHtml(item.note) ? ` · Note: ${stripHtml(item.note)}` : ""}
-                      </p>
-                    </div>
-                    <span className="tabular-nums-price text-sm text-secondary">
-                      {formatPrice(item.priceAmount * item.quantity, item.currency)}
-                    </span>
-                  </li>
-                ))}
+                {order.items.map((item, i) => {
+                  const creatorLabel =
+                    item.storeName || item.artisanName || order.storeName || order.artisanName;
+                  const creatorId = item.artisanId || order.artisanId;
+                  return (
+                    <li key={`${item.productId}-${i}`} className="flex items-center gap-3">
+                      <div className="relative h-12 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-muted">
+                        <SafeImage
+                          src={item.image ? mediaUrl(item.image) : null}
+                          alt={item.title}
+                          fill
+                          sizes="56px"
+                          className="object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          href={`/product/${item.productId}`}
+                          className="block truncate text-sm font-medium text-foreground hover:underline"
+                        >
+                          {item.title}
+                        </Link>
+                        <p className="text-xs text-muted">
+                          {creatorLabel ? (
+                            <>
+                              By{" "}
+                              <Link
+                                href={`/artisan/${creatorId}`}
+                                className="font-medium text-secondary hover:text-foreground hover:underline"
+                              >
+                                {creatorLabel}
+                              </Link>
+                              {" · "}
+                            </>
+                          ) : null}
+                          {item.sku ? (
+                            <>
+                              <span className="font-mono uppercase">SKU {item.sku}</span>
+                              {" · "}
+                            </>
+                          ) : null}
+                          Qty {item.quantity}
+                          {item.note && stripHtml(item.note) ? ` · Note: ${stripHtml(item.note)}` : ""}
+                        </p>
+                      </div>
+                      <span className="tabular-nums-price text-sm text-secondary">
+                        {formatPrice(item.priceAmount * item.quantity, item.currency)}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
 
               {order.deliveryInstructions && stripHtml(order.deliveryInstructions) && (
@@ -221,6 +244,18 @@ export default function BuyerOrdersPage() {
                     {order.product?.title ?? "Handcraft order"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted">
+                    {order.product?.artisanStoreName || order.product?.artisanName ? (
+                      <>
+                        By {order.product?.artisanStoreName || order.product?.artisanName}
+                        {" · "}
+                      </>
+                    ) : null}
+                    {order.product?.sku ? (
+                      <>
+                        <span className="font-mono uppercase">SKU {order.product.sku}</span>
+                        {" · "}
+                      </>
+                    ) : null}
                     {formatDate(order.createdAt)} · {order.escrowStatus.replaceAll("_", " ")}
                     {order.deliveryAddress ? ` · ${order.deliveryAddress}` : ""}
                   </p>

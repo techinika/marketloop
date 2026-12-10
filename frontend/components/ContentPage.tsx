@@ -23,8 +23,8 @@ export function ContentPage({
     <div className="flex-1">
       <section className="border-b border-border bg-surface">
         <div className="container-page py-12 sm:py-16">
-          <span className="badge badge-neutral">{eyebrow}</span>
-          <h1 className="heading mt-4 text-4xl text-foreground sm:text-5xl">{title}</h1>
+          <p className="eyebrow">{eyebrow}</p>
+          <h1 className="heading mt-3 text-4xl text-foreground sm:text-5xl">{title}</h1>
           <p className="mt-4 max-w-2xl text-lg leading-8 text-secondary">{intro}</p>
           {updated && <p className="mt-4 text-sm text-muted">Last updated {updated}</p>}
         </div>

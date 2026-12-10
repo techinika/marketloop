@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 
-import { formatPrice, isInlineMedia, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
 import { getLocalStorefrontProfile, saveLocalOrder } from "@/lib/localMarket";
 import { createOrder, fetchOrder } from "@/lib/orders";
@@ -14,6 +13,7 @@ import type { Currency, Order, PaymentPlan, ProductDetail } from "@/types";
 import { cn } from "@/lib/cn";
 import { sanitizeDescription, stripHtml } from "@/lib/html";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
+import { SafeImage } from "@/components/ui/SafeImage";
 
 const PHONE_RE = /^\+?\d{9,15}$/;
 
@@ -211,13 +211,15 @@ function CheckoutBody({
       const orderCurrency: Currency = currency === "USD" ? "USD" : "RWF";
       const localProfile = getLocalStorefrontProfile();
       const artisanName =
-        detail?.artisan.name ??
-        localProfile?.artisanName ??
+        product.artisanName?.trim() ||
+        detail?.artisan.name ||
+        localProfile?.artisanName?.trim() ||
         "Artisan Studio";
       const storeName =
-        (product.artisanId === "local-studio" ? localProfile?.storeName?.trim() : undefined) ??
-        detail?.artisan.name ??
-        "Artisan Studio";
+        detail?.artisan.storeName?.trim() ||
+        product.artisanStoreName?.trim() ||
+        (product.artisanId === "local-studio" ? localProfile?.storeName?.trim() : undefined) ||
+        artisanName;
       const artisanLogo =
         detail?.artisan.photoUrl ??
         (product.artisanId === "local-studio" ? localProfile?.logoUrl ?? null : null);
@@ -232,6 +234,7 @@ function CheckoutBody({
         items: [
           {
             productId: product.id,
+            sku: product.sku ?? null,
             title: product.title,
             image: product.images[0] ?? null,
             priceAmount: previewAgreed,
@@ -440,16 +443,15 @@ function CheckoutBody({
           )
         ) : phase === "success" || phase === "failed" ? (
           <div className="text-center">
-            <span
+            <p
               className={cn(
-                "badge",
-                phase === "success" ? "badge-success" : "badge-danger",
+                "eyebrow",
+                phase === "success" ? "text-success" : "text-danger",
               )}
             >
-              <span className={`size-1.5 rounded-full ${phase === "success" ? "bg-success" : "bg-danger"}`} />
               {phase === "success" ? "Payment confirmed" : "Payment failed"}
-            </span>
-            <h1 className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
+            </p>
+            <h1 className="heading mt-3 text-2xl text-foreground">
               {phase === "success" ? "Your payment is secured" : "Something went wrong"}
             </h1>
             <p className="mt-3 text-sm leading-6 text-secondary">
@@ -480,26 +482,20 @@ function CheckoutBody({
           </div>
         ) : (
           <div className="fade-in-up">
-            <span className="badge badge-accent">
-              <span className="size-1.5 rounded-full bg-accent" />
-              {phase === "awaiting" ? "Waiting for payment" : "Ready to pay"}
-            </span>
+            <p className="eyebrow text-accent-strong">
+              {phase === "awaiting" ? "Waiting for payment approval" : "Escrow checkout"}
+            </p>
 
-            <div className="mt-5 flex items-center gap-4">
-              {product.images[0] ? (
-              <Image
-                src={mediaUrl(product.images[0])}
-                alt={product.title}
-                width={56}
-                height={56}
-                unoptimized={isInlineMedia(mediaUrl(product.images[0]))}
-                className="size-14 rounded-xl object-cover"
-              />
-              ) : (
-                <div className="flex size-14 items-center justify-center rounded-xl bg-surface-muted text-xs text-muted">
-                  No image
-                </div>
-              )}
+            <div className="mt-4 flex items-center gap-4">
+              <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-border bg-surface-muted">
+                <SafeImage
+                  src={product.images[0] ? mediaUrl(product.images[0]) : null}
+                  alt={product.title}
+                  fill
+                  sizes="64px"
+                  className="object-cover"
+                />
+              </div>
               <div className="min-w-0">
                 <Link
                   href={`/product/${product.id}`}
@@ -508,11 +504,29 @@ function CheckoutBody({
                   {product.title}
                 </Link>
                 <p className="mt-0.5 text-xs text-muted">
-                  {isRTS ? "Ready to ship to you" : `Reserved for ${user.name}`}
+                  By{" "}
+                  <Link
+                    href={`/artisan/${product.artisanId}`}
+                    className="font-medium text-secondary hover:text-foreground hover:underline"
+                  >
+                    {detail?.artisan.storeName?.trim() ||
+                      product.artisanStoreName?.trim() ||
+                      detail?.artisan.name ||
+                      product.artisanName ||
+                      "Artisan Studio"}
+                  </Link>
+                  {product.sku ? (
+                    <>
+                      {" · "}
+                      <span className="font-mono uppercase">SKU {product.sku}</span>
+                    </>
+                  ) : null}
                 </p>
-                {!isRTS && product.productionTimeDays > 0 && (
-                  <p className="mt-0.5 text-xs text-muted">Made to order · ~{product.productionTimeDays} days</p>
-                )}
+                <p className="mt-0.5 text-xs text-muted">
+                  {isRTS
+                    ? "Ready to ship to you"
+                    : `Reserved for ${user.name}${product.productionTimeDays > 0 ? ` · ~${product.productionTimeDays} days` : ""}`}
+                </p>
               </div>
             </div>
 

@@ -142,10 +142,16 @@ export interface User {
 /** products/{productId} */
 export interface Product {
   artisanId: string;
+  /** Snapshot of the creator's display name (enriched on read; creator remains immutable). */
+  artisanName?: string | null;
+  /** Snapshot of the creator's studio/brand name (enriched on read). */
+  artisanStoreName?: string | null;
+  /** Optional artisan-assigned SKU or barcode identifier for inventory tracking. */
+  sku?: string | null;
   title: string;
   description: string;
   category: string;
-  /** Lowercased, deduped words of `title` (len >= 2) for Firestore prefix search. */
+  /** Lowercased, deduped words of `title` (len >= 2) plus SKU tokens for Firestore search. */
   titleKeywords: string[];
   priceAmount: number;
   priceCurrency: Currency;
