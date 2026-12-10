@@ -2,8 +2,13 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 import { refreshExpiredReservation } from "../lib/bids";
-import { DELIVERY_DEADLINE_MS, heldAmountFor, releaseToArtisan } from "../lib/escrow";
-import { firestoreFromEnv } from "../lib/firestore";
+import {
+  DELIVERY_DEADLINE_MS,
+  heldAmountFor,
+  releaseToArtisan,
+  walletCreditIncrements,
+} from "../lib/escrow";
+import { firestoreFromEnv, type QueryFilter } from "../lib/firestore";
 import { httpError } from "../lib/http";
 import {
   asNumber,
@@ -634,7 +639,7 @@ orderRoutes.post(
       return httpError(c, 400, `items must contain 1-${MAX_CART_ITEMS} entries`);
     }
 
-    const mergedByProduct = new Map<string, number>();
+    const mergedByProduct = new Map<string, { quantity: number; note: string }>();
     for (let i = 0; i < body.items.length; i++) {
       const entry = body.items[i] as Record<string, unknown> | null;
       const pid = typeof entry?.productId === "string" ? entry.productId.trim() : "";
@@ -646,11 +651,17 @@ orderRoutes.post(
       if (!pid || !Number.isFinite(qty)) {
         return httpError(c, 400, `items[${i}] must include a valid productId and quantity (1-20)`);
       }
-      const nextQty = (mergedByProduct.get(pid) ?? 0) + qty;
+      const rawNote = typeof entry?.note === "string" ? stripHtmlTags(entry.note).trim() : "";
+      if (rawNote.length > 1000) {
+        return httpError(c, 400, `items[${i}].note must be at most 1000 characters`);
+      }
+      const existing = mergedByProduct.get(pid);
+      const nextQty = (existing?.quantity ?? 0) + qty;
       if (nextQty > 20) {
         return httpError(c, 400, "Maximum quantity per item is 20");
       }
-      mergedByProduct.set(pid, nextQty);
+      const combinedNote = [existing?.note, rawNote].filter(Boolean).join(" · ").slice(0, 1000);
+      mergedByProduct.set(pid, { quantity: nextQty, note: combinedNote });
     }
 
     let deliveryAddress: string | null = null;
@@ -689,10 +700,16 @@ orderRoutes.post(
       productIds.map((id) => `${collections.products}/${id}`),
     );
 
-    const validated: Array<{ product: Product & { id: string }; quantity: number; isRts: boolean }> = [];
+    const validated: Array<{
+      product: Product & { id: string };
+      quantity: number;
+      note: string | null;
+      isRts: boolean;
+    }> = [];
     let batchCurrency: "USD" | "RWF" | null = null;
 
-    for (const [pid, qty] of mergedByProduct.entries()) {
+    for (const [pid, entry] of mergedByProduct.entries()) {
+      const qty = entry.quantity;
       const raw = fetchedMap.get(pid);
       if (!raw || raw.status === "removed") {
         return httpError(c, 404, `Product ${pid} was not found`);
@@ -745,7 +762,7 @@ orderRoutes.post(
         }
       }
 
-      validated.push({ product, quantity: qty, isRts });
+      validated.push({ product, quantity: qty, note: entry.note || null, isRts });
     }
 
     if (!batchCurrency || validated.length === 0) {
@@ -832,7 +849,7 @@ orderRoutes.post(
         productionStatusAt: now,
         customizationResponses: [],
         referenceImageUrl: null,
-        customRequestNote: null,
+        customRequestNote: line.item.note,
         deliveryAddress,
         deliveryInstructions,
         cancellationRequest: null,
@@ -954,9 +971,18 @@ orderRoutes.post(
 orderRoutes.get("/mine", authMiddleware, async (c) => {
   const user = c.get("user");
   const db = firestoreFromEnv(c.env);
+
+  const limitRaw = Number(c.req.query("limit") ?? "");
+  const limit =
+    Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : undefined;
+  const before = c.req.query("before") ?? undefined;
+  const filters: QueryFilter[] = [{ field: "buyerId", op: "==", value: user.uid }];
+  if (before) filters.push({ field: "createdAt", op: "<", value: before });
+
   const orders = await db.queryCollection<Order>(collections.orders, {
-    filters: [{ field: "buyerId", op: "==", value: user.uid }],
+    filters,
     orderBy: { field: "createdAt", direction: "DESCENDING" },
+    limit,
   });
 
   const products = await db.getManyDocs<Product>(
@@ -968,16 +994,30 @@ orderRoutes.get("/mine", authMiddleware, async (c) => {
     product: productSummary(products.get(order.productId) ?? null, order.productId),
   }));
 
-  return c.json({ orders: rows });
+  return c.json({
+    orders: rows,
+    ...(limit && rows.length === limit
+      ? { nextPageToken: rows[rows.length - 1]!.createdAt }
+      : {}),
+  });
 });
 
 /** GET /orders/sales — the caller's sales (selling side), newest first. */
 orderRoutes.get("/sales", authMiddleware, async (c) => {
   const user = c.get("user");
   const db = firestoreFromEnv(c.env);
+
+  const limitRaw = Number(c.req.query("limit") ?? "");
+  const limit =
+    Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : undefined;
+  const before = c.req.query("before") ?? undefined;
+  const filters: QueryFilter[] = [{ field: "artisanId", op: "==", value: user.uid }];
+  if (before) filters.push({ field: "createdAt", op: "<", value: before });
+
   const orders = await db.queryCollection<Order>(collections.orders, {
-    filters: [{ field: "artisanId", op: "==", value: user.uid }],
+    filters,
     orderBy: { field: "createdAt", direction: "DESCENDING" },
+    limit,
   });
 
   const [products, buyers] = await Promise.all([
@@ -1012,7 +1052,12 @@ orderRoutes.get("/sales", authMiddleware, async (c) => {
     };
   });
 
-  return c.json({ orders: rows });
+  return c.json({
+    orders: rows,
+    ...(limit && rows.length === limit
+      ? { nextPageToken: rows[rows.length - 1]!.createdAt }
+      : {}),
+  });
 });
 
 /** GET /orders/:id — buyer or artisan only; used for polling after redirect-based payments. */
@@ -1028,17 +1073,63 @@ orderRoutes.get("/:id", authMiddleware, async (c) => {
     return httpError(c, 403, "Only the buyer or artisan can view this order");
   }
 
-  const [product, buyer, artisan] = await Promise.all([
+  const [product, buyer, artisan, siblingOrders] = await Promise.all([
     db.getDoc<Product>(`${collections.products}/${order.productId}`),
     db.getDoc<User>(`${collections.users}/${order.buyerId}`),
     db.getDoc<User>(`${collections.users}/${order.artisanId}`),
+    order.cartCheckoutId
+      ? db.queryCollection<Order>(collections.orders, {
+          filters: [{ field: "cartCheckoutId", op: "==", value: order.cartCheckoutId }],
+          orderBy: { field: "createdAt", direction: "ASCENDING" },
+          limit: 25,
+        })
+      : Promise.resolve([]),
   ]);
+
+  const visibleSiblings = siblingOrders.filter(
+    (s) => s.buyerId === user.uid || s.artisanId === user.uid,
+  );
+  let batchOrders:
+    | Array<{
+        id: string;
+        productId: string;
+        productTitle: string;
+        sku: string | null;
+        quantity: number;
+        agreedAmount: number;
+        deliveryFee: number;
+        totalPaid: number;
+        currency: string;
+        escrowStatus: Order["escrowStatus"];
+      }>
+    | undefined;
+  if (visibleSiblings.length > 1) {
+    const siblingProducts = await db.getManyDocs<Product>(
+      [...new Set(visibleSiblings.map((s) => s.productId))].map((pid) => `${collections.products}/${pid}`),
+    );
+    batchOrders = visibleSiblings.map((s) => {
+      const p = siblingProducts.get(s.productId);
+      return {
+        id: s.id,
+        productId: s.productId,
+        productTitle: p?.title ?? "Handcrafted item",
+        sku: p?.sku ?? null,
+        quantity: s.quantity ?? 1,
+        agreedAmount: s.agreedAmount,
+        deliveryFee: s.deliveryFee,
+        totalPaid: s.totalPaid,
+        currency: s.currency,
+        escrowStatus: s.escrowStatus,
+      };
+    });
+  }
 
   return c.json({
     order,
     product: productSummary(product, order.productId),
     buyer: partySummary(buyer, order.buyerId),
     artisan: partySummary(artisan, order.artisanId),
+    ...(batchOrders ? { batchOrders } : {}),
   });
 });
 
@@ -1712,7 +1803,7 @@ orderRoutes.post("/:id/respond-cancellation", authMiddleware, async (c) => {
     },
     txId,
     artisanShare > 0
-      ? [{ path: `${collections.users}/${order.artisanId}`, field: "walletBalance", delta: artisanShare }]
+      ? walletCreditIncrements(order.artisanId, order.currency, artisanShare)
       : [],
   );
   if (!committed) {

@@ -82,12 +82,14 @@ function DashboardInner() {
 
   const [period, setPeriod] = useState<ReportPeriod>("30d");
   const [productSearch, setProductSearch] = useState("");
+  const [inventoryFilter, setInventoryFilter] = useState<string>("all");
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [localOrders, setLocalOrders] = useState<LocalOrder[]>([]);
   const [apiListings, setApiListings] = useState<Product[] | undefined>(undefined);
   const [apiSales, setApiSales] = useState<DashboardOrder[] | undefined>(undefined);
   const [apiPurchases, setApiPurchases] = useState<DashboardOrder[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [storefrontBrand, setStorefrontBrand] = useState<{
     name: string;
     storeName: string;
@@ -100,7 +102,7 @@ function DashboardInner() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sync local orders and storefront profile
-    setLocalOrders(getLocalOrders());
+    setLocalOrders(firebaseUser ? [] : getLocalOrders());
     const localProfile = getLocalStorefrontProfile();
     if (localProfile) {
       setStorefrontBrand({
@@ -114,32 +116,38 @@ function DashboardInner() {
         region: localProfile.storeRegion ?? null,
       });
     }
-  }, [refreshTick, user]);
+  }, [refreshTick, user, firebaseUser]);
 
   useEffect(() => {
-    let cancelled = false;
     if (!firebaseUser) return;
+    let cancelled = false;
     void Promise.all([
-      fetchMyListings().catch(() => undefined),
-      fetchSalesOrders().catch(() => undefined),
-      fetchMyOrders().catch(() => [] as DashboardOrder[]),
+      fetchMyListings(),
+      fetchSalesOrders(),
+      fetchMyOrders(),
       fetchArtisanProfile(firebaseUser.uid).catch(() => null),
-    ]).then(([listingsData, salesData, purchasesData, profileData]) => {
-      if (cancelled) return;
-      setApiListings(listingsData);
-      setApiSales(salesData);
-      setApiPurchases(purchasesData);
-      if (profileData?.artisan) {
-        const a = profileData.artisan;
-        const localProfile = getLocalStorefrontProfile();
-        setStorefrontBrand({
-          name: localProfile?.artisanName?.trim() || a.name,
-          storeName: a.storeName?.trim() || localProfile?.storeName?.trim() || a.name,
-          logoUrl: a.photoUrl ?? localProfile?.logoUrl ?? null,
-          region: a.storeRegion ?? localProfile?.storeRegion ?? null,
-        });
-      }
-    });
+    ])
+      .then(([listingsData, salesData, purchasesData, profileData]) => {
+        if (cancelled) return;
+        setLoadError(null);
+        setApiListings(listingsData);
+        setApiSales(salesData);
+        setApiPurchases(purchasesData);
+        if (profileData?.artisan) {
+          const a = profileData.artisan;
+          const localProfile = getLocalStorefrontProfile();
+          setStorefrontBrand({
+            name: localProfile?.artisanName?.trim() || a.name,
+            storeName: a.storeName?.trim() || localProfile?.storeName?.trim() || a.name,
+            logoUrl: a.photoUrl ?? localProfile?.logoUrl ?? null,
+            region: a.storeRegion ?? localProfile?.storeRegion ?? null,
+          });
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : "Could not load studio data.");
+      });
     return () => {
       cancelled = true;
     };
@@ -165,22 +173,44 @@ function DashboardInner() {
     return buildSellerReport({
       period,
       userUid: user?.uid ?? null,
+      includeLocal: !firebaseUser,
       sellerBrand: resolvedSellerBrand,
       apiListings,
       apiSales,
     });
-  }, [period, user, resolvedSellerBrand, apiListings, apiSales, refreshTick]);
+  }, [period, user, firebaseUser, resolvedSellerBrand, apiListings, apiSales, refreshTick]);
+
+  const skuOptions = useMemo(() => {
+    const skus = new Set<string>();
+    for (const p of report.products) {
+      const s = p.sku?.trim();
+      if (s) skus.add(s);
+    }
+    return Array.from(skus).sort((a, b) => a.localeCompare(b));
+  }, [report.products]);
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
-    if (!q) return report.products;
-    return report.products.filter(
-      (p) =>
+    return report.products.filter((p) => {
+      const skuVal = (p.sku ?? "").trim();
+      if (inventoryFilter === "has_sku" && !skuVal) return false;
+      if (inventoryFilter === "missing_sku" && skuVal) return false;
+      if (inventoryFilter.startsWith("sku:") && skuVal !== inventoryFilter.slice(4)) return false;
+
+      if (!q) return true;
+      if (inventoryFilter === "sku_only") {
+        return skuVal.toLowerCase().includes(q);
+      }
+      if (inventoryFilter === "title_only") {
+        return p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+      }
+      return (
         p.title.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
-        (p.sku ?? "").toLowerCase().includes(q),
-    );
-  }, [report.products, productSearch]);
+        skuVal.toLowerCase().includes(q)
+      );
+    });
+  }, [report.products, productSearch, inventoryFilter]);
 
   const handleAdjustStock = async (product: Product, delta: number) => {
     const nextQty = Math.max(0, (product.quantityAvailable ?? 0) + delta);
@@ -327,6 +357,22 @@ function DashboardInner() {
         </div>
       </div>
 
+      {firebaseUser && loadError && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadError(null);
+              setRefreshTick((n) => n + 1);
+            }}
+            className="btn btn-secondary min-h-[36px] px-3 text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* TAB 1: EARNINGS & SALES REPORTS */}
       {tab === "overview" && (
         <div className="mt-6 space-y-8">
@@ -337,7 +383,10 @@ function DashboardInner() {
               <p className="tabular-nums-price mt-2 text-2xl font-semibold tracking-tight text-foreground">
                 {formatPrice(report.netEarningsRwf, "RWF")}
               </p>
-              <p className="mt-1 text-xs text-muted">After 5% marketplace fee</p>
+              <p className="mt-1 text-xs text-muted">
+                After 5% marketplace fee
+                {report.netEarningsUsd > 0 ? ` · incl. ${formatPrice(report.netEarningsUsd, "USD")}` : ""}
+              </p>
             </div>
 
             <div className="card p-5">
@@ -349,6 +398,7 @@ function DashboardInner() {
                 <Link href="/wallet" className="hover:underline">
                   View wallet →
                 </Link>
+                {report.releasedEarningsUsd > 0 ? ` · ${formatPrice(report.releasedEarningsUsd, "USD")}` : ""}
               </p>
             </div>
 
@@ -357,7 +407,10 @@ function DashboardInner() {
               <p className="tabular-nums-price mt-2 text-2xl font-semibold tracking-tight text-foreground">
                 {formatPrice(report.escrowPendingRwf, "RWF")}
               </p>
-              <p className="mt-1 text-xs text-muted">Releases on delivery</p>
+              <p className="mt-1 text-xs text-muted">
+                Releases on delivery
+                {report.escrowPendingUsd > 0 ? ` · ${formatPrice(report.escrowPendingUsd, "USD")}` : ""}
+              </p>
             </div>
 
             <div className="card p-5">
@@ -642,16 +695,58 @@ function DashboardInner() {
       {tab === "products" && (
         <div className="mt-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <input
-              type="search"
-              value={productSearch}
-              onChange={(e) => setProductSearch(e.target.value)}
-              placeholder="Search your crafts by title, category, or SKU..."
-              className="field w-full sm:max-w-sm"
-            />
-            <span className="tabular-nums-price text-xs text-muted">
-              {filteredProducts.length} {filteredProducts.length === 1 ? "craft" : "crafts"}
-            </span>
+            <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-1 sm:flex-row sm:items-center">
+              <input
+                type="search"
+                value={productSearch}
+                onChange={(e) => setProductSearch(e.target.value)}
+                placeholder={
+                  inventoryFilter === "sku_only"
+                    ? "Enter SKU or barcode..."
+                    : "Search your crafts by title, category, or SKU..."
+                }
+                aria-label="Search inventory products"
+                className="field w-full sm:max-w-sm"
+              />
+              <select
+                aria-label="Filter products by SKU or barcode"
+                value={inventoryFilter}
+                onChange={(e) => setInventoryFilter(e.target.value)}
+                className="field w-full shrink-0 sm:w-56"
+              >
+                <option value="all">Filter: All fields</option>
+                <option value="sku_only">Search by SKU / Barcode only</option>
+                <option value="title_only">Search by Title &amp; Category</option>
+                <option value="has_sku">With SKU / Barcode assigned</option>
+                <option value="missing_sku">Missing SKU / Barcode</option>
+                {skuOptions.length > 0 && (
+                  <optgroup label="Exact SKU / Barcode">
+                    {skuOptions.map((code) => (
+                      <option key={code} value={`sku:${code}`}>
+                        SKU: {code}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+            <div className="flex items-center gap-3">
+              {(productSearch.trim() !== "" || inventoryFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProductSearch("");
+                    setInventoryFilter("all");
+                  }}
+                  className="text-xs font-medium text-accent-strong hover:underline whitespace-nowrap shrink-0"
+                >
+                  Clear filter
+                </button>
+              )}
+              <span className="tabular-nums-price text-xs text-muted whitespace-nowrap shrink-0">
+                {filteredProducts.length} {filteredProducts.length === 1 ? "craft" : "crafts"}
+              </span>
+            </div>
           </div>
 
           {filteredProducts.length === 0 ? (

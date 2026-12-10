@@ -106,6 +106,10 @@ export interface User {
   photoUrl: string | null;
   phone: string | null;
   walletBalance: number;
+  /** RWF-only wallet balance available for MoMo withdrawals. */
+  walletBalanceRwf?: number;
+  /** USD-only wallet balance tracked separately from RWF. */
+  walletBalanceUsd?: number;
   createdAt: string;
   updatedAt?: string;
   rating: number | null;
@@ -304,6 +308,10 @@ export interface Order {
   disputeReason?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** True once inventory/MTO slots were restored for a failed/refunded order (prevents double restore). */
+  inventoryRestored?: boolean;
+  /** ISO timestamp when the 24h delivery deadline reminder was sent (prevents duplicate cron notifications). */
+  deadlineReminderSentAt?: string | null;
   /** Admin audit trail (mark-refunded / force-release actions). */
   adminAction?: string | null;
   adminNote?: string | null;

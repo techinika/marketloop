@@ -41,3 +41,11 @@ PESAPAL_CONSUMER_SECRET=
 # --- Frontend ---
 # Public origin used for Pesapal callbacks (/checkout/callback).
 FRONTEND_URL=http://localhost:3000
+
+# --- SMS OTP Provider (optional; configure Twilio or Africa's Talking) ---
+# TWILIO_ACCOUNT_SID=
+# TWILIO_AUTH_TOKEN=
+# TWILIO_FROM_NUMBER=
+# AFRICAS_TALKING_API_KEY=
+# AFRICAS_TALKING_USERNAME=
+# AFRICAS_TALKING_FROM=Handi

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 import { formatPrice, mediaUrl } from "@/lib/publicApi";
@@ -113,6 +113,8 @@ export function MyListings() {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [editing, setEditing] = useState<Product | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [skuFilter, setSkuFilter] = useState("all");
 
   useEffect(() => {
     let cancelled = false;
@@ -132,6 +134,37 @@ export function MyListings() {
       cancelled = true;
     };
   }, []);
+
+  const skuOptions = useMemo(() => {
+    const skus = new Set<string>();
+    for (const p of products ?? []) {
+      const s = p.sku?.trim();
+      if (s) skus.add(s);
+    }
+    return Array.from(skus).sort((a, b) => a.localeCompare(b));
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    if (!products) return null;
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      const skuVal = (p.sku ?? "").trim();
+      if (skuFilter === "has_sku" && !skuVal) return false;
+      if (skuFilter === "missing_sku" && skuVal) return false;
+      if (skuFilter.startsWith("sku:") && skuVal !== skuFilter.slice(4)) return false;
+
+      if (!q) return true;
+      if (skuFilter === "sku_only") return skuVal.toLowerCase().includes(q);
+      if (skuFilter === "title_only") {
+        return p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+      }
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        skuVal.toLowerCase().includes(q)
+      );
+    });
+  }, [products, search, skuFilter]);
 
   const replaceProduct = (next: Product) => {
     setProducts((prev) => (prev ? prev.map((p) => (p.id === next.id ? next : p)) : prev));
@@ -180,12 +213,12 @@ export function MyListings() {
         </div>
       </div>
 
-      {products === null ? (
+      {filteredProducts === null ? (
         <div className="mt-8 flex flex-col gap-4">
           <ListRowSkeleton />
           <ListRowSkeleton />
         </div>
-      ) : products.length === 0 ? (
+      ) : products && products.length === 0 ? (
         <div className="mt-10">
           <EmptyState
             icon="package"
@@ -198,8 +231,68 @@ export function MyListings() {
           </EmptyState>
         </div>
       ) : (
-        <ul className="mt-6 flex flex-col gap-4">
-          {products.map((product) => {
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-1 sm:flex-row sm:items-center">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  skuFilter === "sku_only"
+                    ? "Enter SKU or barcode..."
+                    : "Search listings by title, category, or SKU..."
+                }
+                aria-label="Search listings"
+                className="field w-full sm:max-w-sm"
+              />
+              <select
+                aria-label="Filter listings by SKU or barcode"
+                value={skuFilter}
+                onChange={(e) => setSkuFilter(e.target.value)}
+                className="field w-full shrink-0 sm:w-56"
+              >
+                <option value="all">Filter: All fields</option>
+                <option value="sku_only">Search by SKU / Barcode only</option>
+                <option value="title_only">Search by Title &amp; Category</option>
+                <option value="has_sku">With SKU / Barcode assigned</option>
+                <option value="missing_sku">Missing SKU / Barcode</option>
+                {skuOptions.length > 0 && (
+                  <optgroup label="Exact SKU / Barcode">
+                    {skuOptions.map((code) => (
+                      <option key={code} value={`sku:${code}`}>
+                        SKU: {code}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+            <span className="tabular-nums-price text-xs text-muted whitespace-nowrap shrink-0">
+              {filteredProducts.length} {filteredProducts.length === 1 ? "listing" : "listings"}
+            </span>
+          </div>
+
+          {filteredProducts.length === 0 ? (
+            <EmptyState
+              icon="package"
+              title="No matching crafts"
+              description="Try another search term or reset the SKU filter."
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setSkuFilter("all");
+                }}
+                className="btn btn-secondary"
+              >
+                Clear filters
+              </button>
+            </EmptyState>
+          ) : (
+            <ul className="mt-6 flex flex-col gap-4">
+              {filteredProducts.map((product) => {
             const isSoldOut = product.productType === "ready_to_ship" && product.quantityAvailable === 0;
             const kindLabel =
               product.productType === "made_to_order"
@@ -290,7 +383,9 @@ export function MyListings() {
               </li>
             );
           })}
-        </ul>
+            </ul>
+          )}
+        </>
       )}
 
       {error && <p className="mt-4 text-sm text-danger">{error}</p>}

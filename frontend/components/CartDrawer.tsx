@@ -208,7 +208,11 @@ function CartDrawerPanel() {
           await saveDeliveryAddress(trimmedAddress).catch(() => {});
         }
         const res = await createCartOrder({
-          items: items.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
+          items: items.map((i) => ({
+            productId: i.product.id,
+            quantity: i.quantity,
+            ...(i.note?.trim() ? { note: i.note.trim() } : {}),
+          })),
           phoneNumber: primaryCurrency === "RWF" ? buyerPhone.trim() : undefined,
           deliveryAddress: trimmedAddress,
           deliveryInstructions: cleanedInstructions,

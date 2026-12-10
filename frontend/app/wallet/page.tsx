@@ -39,9 +39,15 @@ export default function WalletPage() {
   const [busy, setBusy] = useState(false);
 
   const fallbackWallet = useMemo<WalletResponse>(() => {
-    const report = buildSellerReport({ period: "all", userUid: user?.uid ?? null });
+    const report = buildSellerReport({
+      period: "all",
+      userUid: user?.uid ?? null,
+      includeLocal: true,
+    });
     return {
       walletBalance: report.releasedEarningsRwf,
+      walletBalanceRwf: report.releasedEarningsRwf,
+      walletBalanceUsd: 0,
       transactions: report.orders.slice(0, 6).map((o) => ({
         id: `${o.id}-${o.productId}`,
         userId: user?.uid ?? "local-studio",
@@ -89,14 +95,20 @@ export default function WalletPage() {
     setRetryTick((n) => n + 1);
   };
 
-  const primaryCurrency = data?.transactions[0]?.currency ?? "RWF";
-  const hasMixedCurrencies =
-    !!data && data.transactions.some((tx) => tx.currency !== data.transactions[0]!.currency);
+  const usdBalance = data?.walletBalanceUsd ?? 0;
+  const rwfBalance =
+    typeof data?.walletBalanceRwf === "number"
+      ? data.walletBalanceRwf
+      : Math.max(0, (data?.walletBalance ?? 0) - usdBalance);
 
   const handleWithdraw = async () => {
     const parsed = Number(amount);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setError("Enter a valid amount");
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      setError("Enter a whole RWF amount (no decimals).");
+      return;
+    }
+    if (parsed > rwfBalance) {
+      setError("Insufficient RWF wallet balance.");
       return;
     }
     if (!PHONE_RE.test(phone.trim())) {
@@ -107,14 +119,19 @@ export default function WalletPage() {
     setError(null);
     try {
       if (firebaseUser) {
-        const result = await withdrawWallet(parsed, phone.trim());
+        const result = await withdrawWallet(parsed, phone.trim(), crypto.randomUUID());
         setData((prev) =>
           prev
             ? {
+                ...prev,
                 walletBalance: result.walletBalance,
+                walletBalanceRwf:
+                  typeof result.walletBalanceRwf === "number"
+                    ? result.walletBalanceRwf
+                    : Math.max(0, rwfBalance - parsed),
                 transactions: [
                   {
-                    id: crypto.randomUUID(),
+                    id: result.transaction.id,
                     userId: user?.uid ?? "",
                     orderId: null,
                     type: "debit" as const,
@@ -131,7 +148,9 @@ export default function WalletPage() {
         setData((prev) =>
           prev
             ? {
+                ...prev,
                 walletBalance: Math.max(0, prev.walletBalance - parsed),
+                walletBalanceRwf: Math.max(0, rwfBalance - parsed),
                 transactions: [
                   {
                     id: crypto.randomUUID(),
@@ -186,54 +205,56 @@ export default function WalletPage() {
       ) : (
         <div className="grid gap-6 sm:grid-cols-[1.2fr_1fr]">
           <div className="card p-6">
-            <p className="text-sm text-muted">Available balance</p>
+            <p className="text-sm text-muted">Available RWF balance</p>
             <p className="tabular-nums-price mt-2 text-4xl font-semibold tracking-tight text-foreground">
-              {formatPrice(data.walletBalance, primaryCurrency)}
+              {formatPrice(rwfBalance, "RWF")}
             </p>
-            {hasMixedCurrencies && (
-              <p className="mt-2 text-xs text-muted">
-                Balance includes a mix of RWF and USD earnings. Withdrawals currently support RWF.
-              </p>
+            {usdBalance > 0 && (
+              <div className="mt-3 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs text-secondary">
+                <p className="font-medium text-foreground">
+                  USD earnings: <span className="tabular-nums-price">{formatPrice(usdBalance, "USD")}</span>
+                </p>
+                <p className="mt-0.5 text-muted">
+                  USD payouts aren&apos;t self-serve yet. Email{" "}
+                  <span className="font-medium text-accent-strong">hello@handi.rw</span> and our team will
+                  settle USD earnings directly.
+                </p>
+              </div>
             )}
 
             <div className="mt-6 rounded-xl border border-border bg-background p-4">
-              <p className="text-sm font-medium text-foreground">Withdraw</p>
-              {primaryCurrency === "USD" && data.walletBalance > 0 ? (
-                <p className="mt-2 text-xs leading-5 text-muted">
-                  USD withdrawals aren&apos;t self-serve yet. Email{" "}
-                  <span className="font-medium text-accent-strong">hello@handi.rw</span> and our team will
-                  process it.
-                </p>
-              ) : (
-                <>
-                  <div className="mt-3 grid grid-cols-2 gap-3">
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Amount (RWF)"
-                      value={amount}
-                      onChange={(event) => setAmount(event.target.value)}
-                      className="field w-full"
-                    />
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      placeholder="MoMo number"
-                      value={phone}
-                      onChange={(event) => setPhone(event.target.value)}
-                      className="field w-full"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleWithdraw}
-                    disabled={busy}
-                    className="btn btn-primary mt-4 w-full"
-                  >
-                    {busy ? "Withdrawing..." : "Withdraw to mobile money"}
-                  </button>
-                </>
-              )}
+              <p className="text-sm font-medium text-foreground">Withdraw RWF to Mobile Money</p>
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="Amount (RWF)"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  className="field w-full"
+                />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  placeholder="MoMo number"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  className="field w-full"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleWithdraw}
+                disabled={busy || rwfBalance <= 0}
+                className="btn btn-primary mt-4 w-full"
+              >
+                {busy
+                  ? "Withdrawing..."
+                  : rwfBalance <= 0
+                    ? "No RWF balance available"
+                    : "Withdraw to mobile money"}
+              </button>
             </div>
 
             {error && <p className="mt-3 text-sm text-danger">{error}</p>}

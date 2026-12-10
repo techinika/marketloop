@@ -72,12 +72,28 @@ adminRoutes.get("/orders", async (c) => {
   const pageSize = Math.min(100, Math.max(1, Number.isFinite(parsedPageSize) ? parsedPageSize : 50));
 
   const db = firestoreFromEnv(c.env);
-  const orders = await db.queryCollection<Order>(collections.orders, {
-    filters: status ? [{ field: "escrowStatus", op: "==", value: status }] : [],
-    orderBy: { field: "createdAt", direction: "DESCENDING" },
-    offset: (page - 1) * pageSize,
-    limit: pageSize,
-  });
+  const shouldIncludeDisputes = page === 1 && (!status || status === "held");
+  const [baseOrders, disputedOrders] = await Promise.all([
+    db.queryCollection<Order>(collections.orders, {
+      filters: status ? [{ field: "escrowStatus", op: "==", value: status }] : [],
+      orderBy: { field: "createdAt", direction: "DESCENDING" },
+      offset: (page - 1) * pageSize,
+      limit: pageSize,
+    }),
+    shouldIncludeDisputes
+      ? db.queryCollection<Order>(collections.orders, {
+          filters: [{ field: "hasDispute", op: "==", value: true }],
+          orderBy: { field: "createdAt", direction: "DESCENDING" },
+          limit: 50,
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const seenOrderIds = new Set(baseOrders.map((o) => o.id));
+  const mergedDisputes = disputedOrders.filter(
+    (o) => !seenOrderIds.has(o.id) && (!status || o.escrowStatus === status),
+  );
+  const orders = [...mergedDisputes, ...baseOrders];
 
   // Batch-read the referenced users + products once instead of 3 GETs per order.
   const [buyers, artisans, products] = await Promise.all([
@@ -160,13 +176,30 @@ adminRoutes.post("/orders/:id/mark-refunded", async (c) => {
   const adminNote = typeof body.adminNote === "string" ? body.adminNote.trim() : "";
 
   const db = firestoreFromEnv(c.env);
-  const order = await db.getDoc<Order>(`${collections.orders}/${id}`);
-  if (!order) return httpError(c, 404, "Order not found");
+  const snap = await db.getDocWithTime<Order>(`${collections.orders}/${id}`);
+  if (!snap) return httpError(c, 404, "Order not found");
+  const order = snap.doc;
   if (order.escrowStatus !== "refund_requested") {
     return httpError(c, 409, "Only refund_requested orders can be marked refunded");
   }
 
   const now = new Date().toISOString();
+  const updated = await db.updateDocIf<Order>(
+    `${collections.orders}/${order.id}`,
+    {
+      escrowStatus: "refunded",
+      inventoryRestored: true,
+      adminAction: "mark-refunded",
+      adminNote: adminNote || null,
+      adminUid: c.get("adminUser").uid,
+      adminActionAt: now,
+      updatedAt: now,
+    },
+    snap.updateTime,
+  );
+  if (!updated) {
+    return httpError(c, 409, "Order changed concurrently; please refresh and retry");
+  }
 
   // Idempotency: the auto-refund cron already records a refund tx at request
   // time; don't double-count it when the admin confirms.
@@ -176,8 +209,6 @@ adminRoutes.post("/orders/:id/mark-refunded", async (c) => {
       { field: "type", op: "==", value: "refund" },
     ],
   });
-  // Partial refunds (cancellation split) record the real amount up front;
-  // legacy orders fall back to the full total.
   const refundedAmount = existingRefunds[0]?.amount ?? order.totalPaid;
   if (existingRefunds.length === 0) {
     await db.createDoc<WalletTransaction>(collections.walletTransactions, undefined, {
@@ -190,31 +221,22 @@ adminRoutes.post("/orders/:id/mark-refunded", async (c) => {
     });
   }
 
-  if (order.productType === "ready_to_ship") {
-    // Return the bought units to stock so the item is sellable again.
-    await restoreReadyToShipStock(c.env, order.productId, order.quantity ?? 1);
-  } else {
-    const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
-    if (product && product.status === "sold" && product.artisanId === order.artisanId) {
-      await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
-        status: "active",
-        reservedBy: null,
-        reservedUntil: null,
-        updatedAt: now,
-      });
+  if (order.inventoryRestored !== true) {
+    if (order.productType === "ready_to_ship") {
+      await restoreReadyToShipStock(c.env, order.productId, order.quantity ?? 1);
+    } else {
+      const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
+      if (product && product.status === "sold" && product.artisanId === order.artisanId) {
+        await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
+          status: "active",
+          reservedBy: null,
+          reservedUntil: null,
+          updatedAt: now,
+        });
+      }
+      await adjustMadeToOrderSlots(c.env, order.productId, -1);
     }
-    // The refunded made-to-order frees a production slot.
-    await adjustMadeToOrderSlots(c.env, order.productId, -1);
   }
-
-  const updated = await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-    escrowStatus: "refunded",
-    adminAction: "mark-refunded",
-    adminNote: adminNote || null,
-    adminUid: c.get("adminUser").uid,
-    adminActionAt: now,
-    updatedAt: now,
-  });
 
   await createNotification(
     c.env,
@@ -271,10 +293,6 @@ adminRoutes.post("/orders/:id/force-release", async (c) => {
     updatedAt: now,
   });
 
-  if (order.productType !== "ready_to_ship") {
-    await adjustMadeToOrderSlots(c.env, order.productId, -1);
-  }
-
   return c.json({ order: newRelease });
 });
 
@@ -289,6 +307,7 @@ adminRoutes.get("/users", async (c) => {
   const db = firestoreFromEnv(c.env);
   const users = await db.queryCollection<User>(collections.users, {
     orderBy: { field: "createdAt", direction: "DESCENDING" },
+    limit: 500,
   });
 
   let filtered = users;
@@ -301,30 +320,53 @@ adminRoutes.get("/users", async (c) => {
   }
 
   const slice = filtered.slice((page - 1) * pageSize, page * pageSize);
-  const rows = await Promise.all(
-    slice.map(async (user) => {
-      const [products, orders] = await Promise.all([
+  const uidChunks: string[][] = [];
+  for (let i = 0; i < slice.length; i += 10) {
+    uidChunks.push(slice.slice(i, i + 10).map((u) => u.uid));
+  }
+
+  const [productChunks, orderChunks] = await Promise.all([
+    Promise.all(
+      uidChunks.map((chunk) =>
         db.queryCollection<Product>(collections.products, {
-          filters: [{ field: "artisanId", op: "==", value: user.uid }],
+          filters: [{ field: "artisanId", op: "in", value: chunk }],
         }),
+      ),
+    ),
+    Promise.all(
+      uidChunks.map((chunk) =>
         db.queryCollection<Order>(collections.orders, {
-          filters: [{ field: "buyerId", op: "==", value: user.uid }],
+          filters: [{ field: "buyerId", op: "in", value: chunk }],
         }),
-      ]);
-      return {
-        uid: user.uid,
-        name: user.name,
-        email: user.email,
-        photoUrl: user.photoUrl,
-        phone: user.phone,
-        walletBalance: user.walletBalance,
-        createdAt: user.createdAt,
-        isAdmin: user.isAdmin === true,
-        productCount: products.length,
-        orderCount: orders.length,
-      };
-    }),
-  );
+      ),
+    ),
+  ]);
+
+  const productCountByUid = new Map<string, number>();
+  for (const list of productChunks) {
+    for (const p of list) {
+      productCountByUid.set(p.artisanId, (productCountByUid.get(p.artisanId) ?? 0) + 1);
+    }
+  }
+  const orderCountByUid = new Map<string, number>();
+  for (const list of orderChunks) {
+    for (const o of list) {
+      orderCountByUid.set(o.buyerId, (orderCountByUid.get(o.buyerId) ?? 0) + 1);
+    }
+  }
+
+  const rows = slice.map((user) => ({
+    uid: user.uid,
+    name: user.name,
+    email: user.email,
+    photoUrl: user.photoUrl,
+    phone: user.phone,
+    walletBalance: user.walletBalance,
+    createdAt: user.createdAt,
+    isAdmin: user.isAdmin === true,
+    productCount: productCountByUid.get(user.uid) ?? 0,
+    orderCount: orderCountByUid.get(user.uid) ?? 0,
+  }));
 
   return c.json({ users: rows, total: filtered.length, page, pageSize });
 });
@@ -347,7 +389,10 @@ adminRoutes.get("/stats", async (c) => {
         filters: [{ field: "escrowStatus", op: "==", value: "held" }],
       }),
       db.queryCollection<Order>(collections.orders, {
-        filters: [{ field: "escrowStatus", op: "==", value: "released" }],
+        filters: [
+          { field: "escrowStatus", op: "==", value: "released" },
+          { field: "createdAt", op: ">=", value: monthStart },
+        ],
       }),
       db.queryCollection<Order>(collections.orders, {
         filters: [{ field: "escrowStatus", op: "==", value: "refund_requested" }],

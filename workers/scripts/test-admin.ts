@@ -145,7 +145,9 @@ function firestoreMock(input: Parameters<typeof fetch>[0], init?: RequestInit): 
     for (const { fieldPath, op, value } of filters) {
       const want = decodeValue(value);
       entries = entries.filter(([, doc]) => {
-        const got = decodeValue(doc.fields[fieldPath]!);
+        const raw = doc.fields[fieldPath];
+        if (!raw) return false;
+        const got = decodeValue(raw);
         switch (op) {
           case "LESS_THAN":
             return (got as number) < (want as number);
@@ -155,6 +157,8 @@ function firestoreMock(input: Parameters<typeof fetch>[0], init?: RequestInit): 
             return (got as number) > (want as number);
           case "GREATER_THAN_OR_EQUAL":
             return (got as number) >= (want as number);
+          case "IN":
+            return Array.isArray(want) && want.includes(got);
           default:
             return JSON.stringify(got) === JSON.stringify(want);
         }
@@ -829,6 +833,17 @@ async function main(): Promise<void> {
     assert(badAdminPage.status === 200, `invalid admin orders pagination should fall back cleanly, got ${badAdminPage.status}`);
     const badAdminBody = (await badAdminPage.json()) as { page: number; pageSize: number };
     assert(badAdminBody.page === 1 && badAdminBody.pageSize === 50, "admin orders fallback defaults applied");
+
+    // ---- 13. Force-release decrements MTO currentOpenOrders only once ----------
+    const mtoProductId = await createProduct(artisanToken, { title: "Single slot MTO", priceAmount: 9000 });
+    await reserve(buyerToken, mtoProductId);
+    const createMto = await app.request("/orders", json(buyerToken, { productId: mtoProductId, phoneNumber: "0788123456" }), env);
+    const orderMto = ((await createMto.json()) as { order: Order & { id: string } }).order;
+    await paypackWebhook({ ref: orderMto.paymentReference, status: "successful", kind: "CASHIN" });
+    const forceMto = await app.request(`/admin/orders/${orderMto.id}/force-release`, json(adminToken, { adminNote: "Verified offline" }), env);
+    assert(forceMto.status === 200, `force-release MTO failed with ${forceMto.status}`);
+    const prodAfterForce = await db.getDoc<Product>(`${collections.products}/${mtoProductId}`);
+    assert((prodAfterForce?.currentOpenOrders ?? 0) === 0, `force-release must decrement MTO slots once to 0, got ${prodAfterForce?.currentOpenOrders}`);
 
     console.log(
       "ADMIN/NOTIFICATION TESTS PASSED (isAdmin gate, /auth/me, notifications + read semantics, admin orders/users/stats, mark-refunded, force-release, needs-attention ordering, /orders/mine + /orders/sales, pagination fallback)",

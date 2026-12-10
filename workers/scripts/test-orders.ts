@@ -1096,6 +1096,12 @@ async function main(): Promise<void> {
     assert(restored.walletBalance === 83150, "balance restored after failed cashout");
     assert(restored.transactions[0]!.type === "refund", "failed withdrawal reclassified to refund");
 
+    // Multi-currency isolation: cannot withdraw USD earnings via RWF MoMo cashout, and fractional RWF is rejected.
+    const fracWithdraw = await app.request("/wallet/withdraw", json(artisanToken, { amount: 100.5, phoneNumber: "0788123456" }), env);
+    assert(fracWithdraw.status === 400, `fractional RWF withdraw should be 400, got ${fracWithdraw.status}`);
+    const dipUsdWithdraw = await app.request("/wallet/withdraw", json(artisanToken, { amount: 83100, phoneNumber: "0788123456" }), env);
+    assert(dipUsdWithdraw.status === 400, `withdrawing against USD portion must be rejected, got ${dipUsdWithdraw.status}`);
+
     // ---- H. Made-to-order: deposit plan + customization + reference brief -----
     paypackCashouts.length = 0;
 
@@ -1626,7 +1632,7 @@ async function main(): Promise<void> {
       "/orders/cart",
       json(buyerToken, {
         items: [
-          { productId: bagRwf1, quantity: 2 },
+          { productId: bagRwf1, quantity: 2, note: "Gift wrap please" },
           { productId: bagRwf2, quantity: 1 },
         ],
         phoneNumber: "0788123456",
@@ -1643,6 +1649,7 @@ async function main(): Promise<void> {
     assert(cartRwfBody.orders.length === 2, "2 orders created for 2 bag lines");
     assert(cartRwfBody.total === 37500, `cart total should deduplicate artisan shipping fee -> 37500, got ${cartRwfBody.total}`);
     assert(paypackCashins.at(-1)!.amount === 37500, "single Paypack cashin sent for batch total");
+    assert(cartRwfBody.orders[0]!.customRequestNote === "Gift wrap please", "cart item note persisted on order");
 
     const cartAck = await paypackWebhook({
       ref: cartRwfBody.orders[0]!.paymentReference,
@@ -1655,6 +1662,10 @@ async function main(): Promise<void> {
       const settled = await getOrder(buyerToken, o.id);
       assert(settled.order.escrowStatus === "held" && settled.order.productionStatus === "awaiting_delivery", "all batch orders settled together");
     }
+    const detailWithBatch = (await (await app.request(`/orders/${cartRwfBody.orders[0]!.id}`, {
+      headers: { Authorization: `Bearer ${buyerToken}` },
+    }, env)).json()) as { batchOrders?: Array<{ id: string }> };
+    assert(detailWithBatch.batchOrders?.length === 2, "GET /orders/:id exposes sibling batchOrders");
 
     // ---- H11. Account profile PATCH /auth/me (name, isSeller, forbid isAdmin) -
     const grantSelfAdmin = await app.request(

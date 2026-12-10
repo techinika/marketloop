@@ -44,7 +44,7 @@ export async function createOrder(
  * `cartCheckoutId`.
  */
 export async function createCartOrder(opts: {
-  items: Array<{ productId: string; quantity: number }>;
+  items: Array<{ productId: string; quantity: number; note?: string }>;
   phoneNumber?: string;
   deliveryAddress?: string;
   deliveryInstructions?: string;
@@ -59,7 +59,11 @@ export async function createCartOrder(opts: {
   return apiFetch("/orders/cart", {
     method: "POST",
     body: JSON.stringify({
-      items: opts.items,
+      items: opts.items.map((i) => ({
+        productId: i.productId,
+        quantity: i.quantity,
+        ...(i.note ? { note: i.note } : {}),
+      })),
       ...(opts.phoneNumber ? { phoneNumber: opts.phoneNumber } : {}),
       ...(opts.deliveryAddress ? { deliveryAddress: opts.deliveryAddress } : {}),
       ...(opts.deliveryInstructions ? { deliveryInstructions: opts.deliveryInstructions } : {}),

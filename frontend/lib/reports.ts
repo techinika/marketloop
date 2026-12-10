@@ -99,6 +99,10 @@ export interface SellerReport {
   platformFeesRwf: number;
   releasedEarningsRwf: number;
   escrowPendingRwf: number;
+  grossSalesUsd: number;
+  netEarningsUsd: number;
+  releasedEarningsUsd: number;
+  escrowPendingUsd: number;
   ordersCount: number;
   unitsSold: number;
   avgOrderRwf: number;
@@ -501,6 +505,7 @@ export function buildPlatformReport(opts: {
 export function buildSellerReport(opts: {
   period?: ReportPeriod;
   userUid?: string | null;
+  includeLocal?: boolean;
   sellerBrand?: {
     name: string;
     storeName: string;
@@ -511,8 +516,9 @@ export function buildSellerReport(opts: {
   apiSales?: DashboardOrder[];
 } = {}): SellerReport {
   const period = opts.period ?? "30d";
+  const includeLocal = opts.includeLocal ?? !opts.userUid;
   const nowMs = Date.now();
-  const localListings = getLocalListings().filter((p) => p.status !== "removed");
+  const localListings = includeLocal ? getLocalListings().filter((p) => p.status !== "removed") : [];
   const apiListings = (opts.apiListings ?? []).filter((p) => p.status !== "removed");
 
   const seenListings = new Set(apiListings.map((p) => p.id));
@@ -522,12 +528,14 @@ export function buildSellerReport(opts: {
   ];
 
   const localIds = new Set(localListings.map((p) => p.id));
-  const localOrders = localOrdersToRecords(getLocalOrders(), sellerListings).filter(
-    (o) =>
-      localIds.has(o.productId) ||
-      o.artisanId === "local-studio" ||
-      (opts.userUid ? o.artisanId === opts.userUid : false),
-  );
+  const localOrders = includeLocal
+    ? localOrdersToRecords(getLocalOrders(), sellerListings).filter(
+        (o) =>
+          localIds.has(o.productId) ||
+          o.artisanId === "local-studio" ||
+          (opts.userUid ? o.artisanId === opts.userUid : false),
+      )
+    : [];
 
   const apiRecords = opts.apiSales
     ? apiOrdersToRecords(opts.apiSales, sellerListings, opts.sellerBrand)
@@ -548,6 +556,10 @@ export function buildSellerReport(opts: {
   let platformFeesRwf = 0;
   let releasedEarningsRwf = 0;
   let escrowPendingRwf = 0;
+  let grossSalesUsd = 0;
+  let netEarningsUsd = 0;
+  let releasedEarningsUsd = 0;
+  let escrowPendingUsd = 0;
   let unitsSold = 0;
 
   const salesByProduct = new Map<string, { units: number; revenueRwf: number }>();
@@ -561,6 +573,14 @@ export function buildSellerReport(opts: {
     netEarningsRwf += net;
     if (o.escrowStatus === "released") releasedEarningsRwf += net;
     else if (o.escrowStatus === "held") escrowPendingRwf += net;
+
+    if (o.currency === "USD") {
+      grossSalesUsd += o.amount;
+      netEarningsUsd += o.sellerNet;
+      if (o.escrowStatus === "released") releasedEarningsUsd += o.sellerNet;
+      else if (o.escrowStatus === "held") escrowPendingUsd += o.sellerNet;
+    }
+
     unitsSold += o.quantity;
 
     const prev = salesByProduct.get(o.productId) ?? { units: 0, revenueRwf: 0 };
@@ -584,6 +604,10 @@ export function buildSellerReport(opts: {
     platformFeesRwf,
     releasedEarningsRwf,
     escrowPendingRwf,
+    grossSalesUsd: Math.round(grossSalesUsd * 100) / 100,
+    netEarningsUsd: Math.round(netEarningsUsd * 100) / 100,
+    releasedEarningsUsd: Math.round(releasedEarningsUsd * 100) / 100,
+    escrowPendingUsd: Math.round(escrowPendingUsd * 100) / 100,
     ordersCount: revenueOrders.length,
     unitsSold,
     avgOrderRwf: revenueOrders.length > 0 ? Math.round(grossSalesRwf / revenueOrders.length) : 0,

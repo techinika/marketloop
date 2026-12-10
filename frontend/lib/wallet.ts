@@ -13,9 +13,18 @@ export async function fetchWallet(): Promise<WalletResponse> {
 export async function withdrawWallet(
   amount: number,
   phoneNumber: string,
-): Promise<{ transaction: { id: string; type: string; amount: number; currency: string }; walletBalance: number }> {
-  return apiFetch<{ transaction: { id: string; type: string; amount: number; currency: string }; walletBalance: number }>(
-    "/wallet/withdraw",
-    { method: "POST", body: JSON.stringify({ amount, phoneNumber }) },
-  );
+  idempotencyKey?: string,
+): Promise<{
+  transaction: { id: string; type: string; amount: number; currency: string };
+  walletBalance: number;
+  walletBalanceRwf?: number;
+}> {
+  return apiFetch("/wallet/withdraw", {
+    method: "POST",
+    body: JSON.stringify({
+      amount,
+      phoneNumber,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    }),
+  });
 }

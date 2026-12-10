@@ -40,6 +40,14 @@ export interface Env {
   FRONTEND_URL?: string;
   /** Override the Google JWKS endpoint (used in tests). */
   FIREBASE_JWKS_URL?: string;
+  /** Optional Twilio SMS credentials for phone verification OTPs. */
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_FROM_NUMBER?: string;
+  /** Optional Africa's Talking SMS credentials for phone verification OTPs. */
+  AFRICAS_TALKING_API_KEY?: string;
+  AFRICAS_TALKING_USERNAME?: string;
+  AFRICAS_TALKING_FROM?: string;
 }
 
 export type AppEnv = {

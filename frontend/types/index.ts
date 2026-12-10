@@ -187,6 +187,8 @@ export interface User {
   photoUrl: string | null;
   phone: string | null;
   walletBalance: number;
+  walletBalanceRwf?: number;
+  walletBalanceUsd?: number;
   createdAt: string;
   rating: number | null;
   /** Average rating received across transactions (1-5). Null until first rating. */
@@ -452,6 +454,20 @@ export interface PartySummary {
   ratingCount: number;
 }
 
+/** Compact sibling item summary returned for multi-item bag checkouts. */
+export interface BatchOrderSummary {
+  id: string;
+  productId: string;
+  productTitle: string;
+  sku?: string | null;
+  quantity: number;
+  agreedAmount: number;
+  deliveryFee: number;
+  totalPaid: number;
+  currency: string;
+  escrowStatus: EscrowStatus;
+}
+
 /** Response of GET /orders/:id. */
 export interface OrderDetail {
   order: Order;
@@ -469,11 +485,14 @@ export interface OrderDetail {
   } | null;
   buyer: PartySummary;
   artisan: PartySummary;
+  batchOrders?: BatchOrderSummary[];
 }
 
 /** Response of GET /wallet. */
 export interface WalletResponse {
   walletBalance: number;
+  walletBalanceRwf?: number;
+  walletBalanceUsd?: number;
   transactions: WalletTransaction[];
 }
 

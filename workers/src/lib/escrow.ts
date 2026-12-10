@@ -9,12 +9,12 @@
 //     so the artisan receives agreedAmount - deliveryFee.
 //   artisanCredit = agreedAmount - (deliveryFeePayer === "artisan" ? deliveryFee : 0)
 
-import { firestoreFromEnv } from "./firestore";
+import { firestoreFromEnv, type FirestoreClient } from "./firestore";
 import { adjustMadeToOrderSlots, restoreReadyToShipStock } from "./inventory";
 import { createNotification } from "./notify";
 import { paypackFromEnv } from "./paypack";
 import { pesapalFromEnv } from "./pesapal";
-import { collections, type Order, type Product, type WalletTransaction } from "../models";
+import { collections, type Currency, type Order, type Product, type WalletTransaction } from "../models";
 import type { Env } from "../types";
 
 /** Escrow hold window between payment confirmation and required delivery confirmation. */
@@ -26,6 +26,27 @@ export const DELIVERY_DEADLINE_MS = 5 * 24 * 60 * 60 * 1000;
  * and the deposit stays with the artisan.
  */
 export const FINAL_PAYMENT_TIMEOUT_MS = 3 * 24 * 60 * 60 * 1000;
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export function currencyWalletField(currency: string): "walletBalanceRwf" | "walletBalanceUsd" {
+  return currency === "USD" ? "walletBalanceUsd" : "walletBalanceRwf";
+}
+
+export function walletCreditIncrements(
+  uid: string,
+  currency: Currency | string,
+  amount: number,
+): Array<{ path: string; field: string; delta: number }> {
+  if (amount === 0) return [];
+  const path = `${collections.users}/${uid}`;
+  return [
+    { path, field: "walletBalance", delta: amount },
+    { path, field: currencyWalletField(currency), delta: amount },
+  ];
+}
 
 /**
  * The money actually sitting in escrow for an order right now. Deposit plans
@@ -44,24 +65,39 @@ export function heldAmountFor(
 }
 
 /**
- * The amount a artisan is entitled to out of escrow once delivery is confirmed.
+ * The amount an artisan is entitled to out of escrow once delivery is confirmed.
  * Explicit, since the delivery-fee math is the easiest part of escrow to get wrong.
  */
 export function artisanCreditFor(order: Pick<Order, "agreedAmount" | "deliveryFee" | "deliveryFeePayer">): number {
   return order.deliveryFeePayer === "artisan" ? order.agreedAmount - order.deliveryFee : order.agreedAmount;
 }
 
+async function restoreOrderInventoryOnce(
+  env: Env,
+  db: FirestoreClient,
+  order: Order & { id: string },
+  now: string,
+): Promise<void> {
+  if (order.inventoryRestored === true) return;
+  if (order.productType === "ready_to_ship") {
+    await restoreReadyToShipStock(env, order.productId, order.quantity ?? 1);
+    return;
+  }
+  await adjustMadeToOrderSlots(env, order.productId, -1);
+  const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
+  if (product && product.status === "sold" && product.artisanId === order.artisanId) {
+    await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
+      status: "active",
+      reservedBy: null,
+      reservedUntil: null,
+      updatedAt: now,
+    });
+  }
+}
+
 /**
  * Releases escrow to the artisan's platform wallet. Called once when BOTH the
  * buyer and the artisan have confirmed delivery (or admin force-releases).
- *
- * The release is atomic and idempotent: the `held -> released` CAS transition,
- * the wallet credit (server-side increment) and the wallet-transaction record
- * all land in a single :commit write batch. Concurrent release attempts on the
- * same order (double-click, both parties confirming at once, admin + buyer at
- * once) race on the CAS: exactly one wins and credits; the losers return false
- * and skip. Returns false when the order is no longer held (already released /
- * refunded), so callers must not fall through to a second credit.
  */
 export async function releaseToArtisan(
   env: Env,
@@ -89,12 +125,10 @@ export async function releaseToArtisan(
       createdAt: now,
     },
     txId,
-    credit !== 0 ? [{ path: `${collections.users}/${order.artisanId}`, field: "walletBalance", delta: credit }] : [],
+    walletCreditIncrements(order.artisanId, order.currency, credit),
   );
   if (!released) return false;
 
-  // A completed made-to-order frees a production slot; ready-to-ship stock was
-  // already deducted at payment, so nothing to do there.
   if (order.productType !== "ready_to_ship") {
     await adjustMadeToOrderSlots(env, order.productId, -1);
   }
@@ -114,19 +148,15 @@ export async function releaseToArtisan(
  * Scheduled auto-refund (Cron Trigger): finds orders still "held" past their
  * delivery deadline without both confirmations, pushes the money back to the
  * buyer and reverts the product to active.
- *
- * - Paypack: funds are pushed back immediately via cashout -> escrowStatus "refunded".
- * - Pesapal: only a refund *request* can be submitted (their finance team
- *   finalizes it), so escrowStatus becomes "refund_requested" and the UI
- *   surfaces that distinction.
  */
-export async function processExpiredOrders(env: Env): Promise<{ refunded: number; requested: number; skipped: number; forfeited: number }> {
+export async function processExpiredOrders(
+  env: Env,
+): Promise<{ refunded: number; requested: number; skipped: number; forfeited: number }> {
   const db = firestoreFromEnv(env);
   const now = new Date().toISOString();
 
   // Reminder: orders whose delivery deadline is within the next 24h and which
-  // are not yet confirmed by both parties. Runs before the refund logic so the
-  // last reminder is sent before the window closes.
+  // are not yet confirmed by both parties. Deduplicated per order via CAS.
   const in24h = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   const approaching = await db.queryCollection<Order>(collections.orders, {
     filters: [
@@ -137,6 +167,17 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
   });
   for (const order of approaching) {
     if (order.buyerConfirmedDelivery && order.artisanConfirmedDelivery) continue;
+    if (order.deadlineReminderSentAt) continue;
+
+    const snap = await db.getDocWithTime<Order>(`${collections.orders}/${order.id}`);
+    if (!snap || snap.doc.escrowStatus !== "held" || snap.doc.deadlineReminderSentAt) continue;
+    const claimed = await db.updateDocIf<Order>(
+      `${collections.orders}/${order.id}`,
+      { deadlineReminderSentAt: now, updatedAt: now },
+      snap.updateTime,
+    );
+    if (!claimed) continue;
+
     await createNotification(
       env,
       order.artisanId,
@@ -158,92 +199,173 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
   const held = await db.queryCollection<Order>(collections.orders, {
     filters: [
       { field: "escrowStatus", op: "==", value: "held" },
-      // `> ""` excludes orders whose delivery window hasn't started yet (the
-      // deadline is only set once the piece is ready for delivery — an empty
-      // string would otherwise sort before every ISO date and match `< now`).
       { field: "deliveryDeadline", op: ">", value: "" },
       { field: "deliveryDeadline", op: "<", value: now },
     ],
   });
 
   const result = { refunded: 0, requested: 0, skipped: 0, forfeited: 0 };
+
+  // Group expired held Pesapal bag orders sharing a paymentReference so
+  // Pesapal refundRequest is issued once for the batch instead of N times.
+  const pesapalBatches = new Map<string, Array<Order & { id: string }>>();
+  const singleOrders: Array<Order & { id: string }> = [];
+
   for (const order of held) {
     if (order.buyerConfirmedDelivery && order.artisanConfirmedDelivery) {
-      // Both confirmed — funds should already be released; never touch it here.
       result.skipped++;
       continue;
     }
+    if (order.paymentProvider === "pesapal" && order.cartCheckoutId && order.paymentReference) {
+      const group = pesapalBatches.get(order.paymentReference) ?? [];
+      group.push(order);
+      pesapalBatches.set(order.paymentReference, group);
+    } else {
+      singleOrders.push(order);
+    }
+  }
 
+  for (const [paymentReference, batch] of pesapalBatches.entries()) {
     try {
-      const refundAmount = heldAmountFor(order);
+      const eligible: Array<{
+        order: Order & { id: string };
+        updateTime: string;
+        refundAmount: number;
+      }> = [];
+      for (const item of batch) {
+        const snap = await db.getDocWithTime<Order>(`${collections.orders}/${item.id}`);
+        if (!snap || snap.doc.escrowStatus !== "held") {
+          result.skipped++;
+          continue;
+        }
+        if (snap.doc.buyerConfirmedDelivery && snap.doc.artisanConfirmedDelivery) {
+          result.skipped++;
+          continue;
+        }
+        const refundAmount = heldAmountFor(snap.doc);
+        if (refundAmount <= 0) {
+          result.skipped++;
+          continue;
+        }
+        eligible.push({ order: snap.doc, updateTime: snap.updateTime, refundAmount });
+      }
+      if (eligible.length === 0) continue;
+
+      const batchRefundTotal = round2(eligible.reduce((sum, e) => sum + e.refundAmount, 0));
+      await pesapalFromEnv(env).refundRequest({
+        confirmationCode: paymentReference,
+        amount: batchRefundTotal,
+        username: eligible[0]!.order.buyerId,
+        remarks: "Auto-refund: delivery window expired before confirmation",
+      });
+
+      for (const { order, updateTime, refundAmount } of eligible) {
+        const updated = await db.updateDocIf<Order>(
+          `${collections.orders}/${order.id}`,
+          { escrowStatus: "refund_requested", inventoryRestored: true, updatedAt: now },
+          updateTime,
+        );
+        if (!updated) {
+          result.skipped++;
+          continue;
+        }
+        result.requested++;
+        await db.createDoc<WalletTransaction>(collections.walletTransactions, undefined, {
+          userId: order.buyerId,
+          orderId: order.id,
+          type: "refund",
+          amount: refundAmount,
+          currency: order.currency,
+          createdAt: now,
+        });
+        await createNotification(
+          env,
+          order.buyerId,
+          "order_refunded",
+          "Refund requested",
+          `A refund of ${refundAmount} ${order.currency} for order ${order.id} was requested; the payment provider will finalize it.`,
+          { orderId: order.id, productId: order.productId },
+        );
+        await restoreOrderInventoryOnce(env, db, order, now);
+      }
+    } catch (err) {
+      console.error(`Batch auto-refund failed for reference ${paymentReference}:`, err);
+      result.skipped += batch.length;
+    }
+  }
+
+  for (const order of singleOrders) {
+    try {
+      const snap = await db.getDocWithTime<Order>(`${collections.orders}/${order.id}`);
+      if (!snap || snap.doc.escrowStatus !== "held") {
+        result.skipped++;
+        continue;
+      }
+      if (snap.doc.buyerConfirmedDelivery && snap.doc.artisanConfirmedDelivery) {
+        result.skipped++;
+        continue;
+      }
+
+      const currentOrder = snap.doc;
+      const refundAmount = heldAmountFor(currentOrder);
       if (refundAmount <= 0) {
         result.skipped++;
         continue;
       }
+
       let nextStatus: Order["escrowStatus"];
-      if (order.paymentProvider === "paypack") {
-        if (!order.buyerPhoneNumber) {
-          console.error(`Auto-refund: order ${order.id} has no buyerPhoneNumber; cannot cashout.`);
+      if (currentOrder.paymentProvider === "paypack") {
+        if (!currentOrder.buyerPhoneNumber) {
+          console.error(`Auto-refund: order ${currentOrder.id} has no buyerPhoneNumber; cannot cashout.`);
           result.skipped++;
           continue;
         }
-        await paypackFromEnv(env).cashout(refundAmount, order.buyerPhoneNumber, order.id);
+        await paypackFromEnv(env).cashout(refundAmount, currentOrder.buyerPhoneNumber, currentOrder.id);
         nextStatus = "refunded";
-        result.refunded++;
       } else {
         await pesapalFromEnv(env).refundRequest({
-          confirmationCode: order.paymentReference,
+          confirmationCode: currentOrder.paymentReference,
           amount: refundAmount,
-          username: order.buyerId,
+          username: currentOrder.buyerId,
           remarks: "Auto-refund: delivery window expired before confirmation",
         });
         nextStatus = "refund_requested";
-        result.requested++;
       }
 
+      const updated = await db.updateDocIf<Order>(
+        `${collections.orders}/${currentOrder.id}`,
+        { escrowStatus: nextStatus, inventoryRestored: true, updatedAt: now },
+        snap.updateTime,
+      );
+      if (!updated) {
+        result.skipped++;
+        continue;
+      }
+      if (nextStatus === "refunded") result.refunded++;
+      else result.requested++;
+
       await db.createDoc<WalletTransaction>(collections.walletTransactions, undefined, {
-        userId: order.buyerId,
-        orderId: order.id,
+        userId: currentOrder.buyerId,
+        orderId: currentOrder.id,
         type: "refund",
         amount: refundAmount,
-        currency: order.currency,
+        currency: currentOrder.currency,
         createdAt: now,
       });
 
       await createNotification(
         env,
-        order.buyerId,
+        currentOrder.buyerId,
         "order_refunded",
         nextStatus === "refunded" ? "Refunded — funds returned" : "Refund requested",
         nextStatus === "refunded"
-          ? `Your payment of ${refundAmount} ${order.currency} for order ${order.id} was refunded.`
-          : `A refund of ${refundAmount} ${order.currency} for order ${order.id} was requested; the payment provider will finalize it.`,
-        { orderId: order.id, productId: order.productId },
+          ? `Your payment of ${refundAmount} ${currentOrder.currency} for order ${currentOrder.id} was refunded.`
+          : `A refund of ${refundAmount} ${currentOrder.currency} for order ${currentOrder.id} was requested; the payment provider will finalize it.`,
+        { orderId: currentOrder.id, productId: currentOrder.productId },
       );
 
-      const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
-      if (order.productType === "ready_to_ship") {
-        // Return the bought units to stock so the item is sellable again.
-        await restoreReadyToShipStock(env, order.productId, order.quantity ?? 1);
-      } else {
-        // The refunded made-to-order frees a production slot.
-        await adjustMadeToOrderSlots(env, order.productId, -1);
-        if (product && product.status === "sold" && product.artisanId === order.artisanId) {
-          await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
-            status: "active",
-            reservedBy: null,
-            reservedUntil: null,
-            updatedAt: now,
-          });
-        }
-      }
-
-      await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-        escrowStatus: nextStatus,
-        updatedAt: now,
-      });
+      await restoreOrderInventoryOnce(env, db, currentOrder, now);
     } catch (err) {
-      // Keep the order "held" so a later cron run can retry; log for diagnostics.
       console.error(`Auto-refund failed for order ${order.id}:`, err);
       result.skipped++;
     }
@@ -251,8 +373,6 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
 
   // Non-payment timeout (deposit plan): the buyer had FINAL_PAYMENT_TIMEOUT_MS
   // after the artisan marked the piece ready to pay the remaining balance.
-  // On expiry the order is cancelled, the deposit stays with the artisan (it is
-  // released to their wallet), and the product returns to the marketplace.
   const cutoff = new Date(Date.now() - FINAL_PAYMENT_TIMEOUT_MS).toISOString();
   const awaitingFinalPayment = await db.queryCollection<Order>(collections.orders, {
     filters: [
@@ -266,7 +386,6 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
     if (!(order.productionStatusAt < cutoff)) continue;
 
     try {
-      const deposit = heldAmountFor(order);
       const snap = await db.getDocWithTime<Order>(`${collections.orders}/${order.id}`);
       if (
         !snap ||
@@ -275,8 +394,15 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
       ) {
         continue;
       }
+      const deposit = heldAmountFor(snap.doc);
 
-      const cancelled = { escrowStatus: "released" as const, productionStatus: "cancelled_forfeited" as const, productionStatusAt: now, updatedAt: now };
+      const cancelled = {
+        escrowStatus: "released" as const,
+        productionStatus: "cancelled_forfeited" as const,
+        productionStatusAt: now,
+        inventoryRestored: true,
+        updatedAt: now,
+      };
       let committed: boolean;
       if (deposit > 0) {
         const created = await db.commitWithCreate<WalletTransaction>(
@@ -293,7 +419,7 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
             createdAt: now,
           },
           crypto.randomUUID(),
-          [{ path: `${collections.users}/${order.artisanId}`, field: "walletBalance", delta: deposit }],
+          walletCreditIncrements(order.artisanId, order.currency, deposit),
         );
         committed = created !== null;
       } else {
@@ -306,17 +432,7 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
       }
       result.forfeited++;
 
-      const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
-      if (product && product.status === "sold" && product.artisanId === order.artisanId) {
-        await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
-          status: "active",
-          reservedBy: null,
-          reservedUntil: null,
-          updatedAt: now,
-        });
-      }
-      // The forfeited made-to-order frees a production slot.
-      await adjustMadeToOrderSlots(env, order.productId, -1);
+      await restoreOrderInventoryOnce(env, db, snap.doc, now);
 
       await createNotification(
         env,
@@ -335,7 +451,6 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
         { orderId: order.id, productId: order.productId },
       );
     } catch (err) {
-      // Leave the order as-is so a later cron run can retry.
       console.error(`Final-payment forfeiture failed for order ${order.id}:`, err);
       result.skipped++;
     }
@@ -357,10 +472,11 @@ export async function processExpiredOrders(env: Env): Promise<{ refunded: number
       if (!snap || snap.doc.escrowStatus !== "pending_payment") continue;
       const marked = await db.updateDocIf<Order>(
         `${collections.orders}/${order.id}`,
-        { escrowStatus: "failed", updatedAt: now },
+        { escrowStatus: "failed", inventoryRestored: true, updatedAt: now },
         snap.updateTime,
       );
       if (!marked) continue;
+      if (snap.doc.inventoryRestored === true) continue;
       if (order.productType === "ready_to_ship") {
         if (order.stockReserved === true) {
           await restoreReadyToShipStock(env, order.productId, order.quantity ?? 1);

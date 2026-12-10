@@ -591,19 +591,28 @@ export class FirestoreClient {
           fields: encodeFields(createData as Record<string, unknown>),
         },
       },
-      ...(increments ?? []).map((inc) => ({
-        transform: {
-          document: `${this.root}/${inc.path}`,
-          fieldTransforms: [
-            {
-              fieldPath: inc.field,
-              increment: Number.isInteger(inc.delta)
-                ? { integerValue: String(inc.delta) }
-                : { doubleValue: inc.delta },
-            },
-          ],
-        },
-      })),
+      ...(() => {
+        const byDoc = new Map<
+          string,
+          Array<{ fieldPath: string; increment: { integerValue: string } | { doubleValue: number } }>
+        >();
+        for (const inc of increments ?? []) {
+          const list = byDoc.get(inc.path) ?? [];
+          list.push({
+            fieldPath: inc.field,
+            increment: Number.isInteger(inc.delta)
+              ? { integerValue: String(inc.delta) }
+              : { doubleValue: inc.delta },
+          });
+          byDoc.set(inc.path, list);
+        }
+        return [...byDoc.entries()].map(([docPath, fieldTransforms]) => ({
+          transform: {
+            document: `${this.root}/${docPath}`,
+            fieldTransforms,
+          },
+        }));
+      })(),
     ];
     try {
       await this.requestJson(":commit", {

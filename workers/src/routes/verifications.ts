@@ -125,10 +125,13 @@ verificationRoutes.post(
     expirationTtl: OTP_TTL_SECONDS,
   });
 
-  await sendSms({
-    to: phone,
-    text: `Your Handi verification code is ${record.code}. It expires in 10 minutes.`,
-  });
+  await sendSms(
+    {
+      to: phone,
+      text: `Your Handi verification code is ${record.code}. It expires in 10 minutes.`,
+    },
+    c.env,
+  );
 
   return c.json({ message: "Verification code sent", resendInSeconds: OTP_RESEND_SECONDS });
 });

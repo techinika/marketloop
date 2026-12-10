@@ -82,6 +82,7 @@ export function SellerReportSheet({
           </p>
           <p className="mt-0.5 text-[11px] text-[#78716C]">
             {report.ordersCount} orders · {report.unitsSold} pieces
+            {report.grossSalesUsd > 0 ? ` · incl. ${formatPrice(report.grossSalesUsd, "USD")}` : ""}
           </p>
         </div>
 
@@ -92,6 +93,7 @@ export function SellerReportSheet({
           </p>
           <p className="mt-0.5 text-[11px] text-[#78716C]">
             After 5% fee ({formatPrice(report.platformFeesRwf, "RWF")})
+            {report.netEarningsUsd > 0 ? ` · ${formatPrice(report.netEarningsUsd, "USD")} USD` : ""}
           </p>
         </div>
 
@@ -100,7 +102,10 @@ export function SellerReportSheet({
           <p className="tabular-nums-price mt-1.5 text-lg font-semibold text-emerald-700">
             {formatPrice(report.releasedEarningsRwf, "RWF")}
           </p>
-          <p className="mt-0.5 text-[11px] text-[#78716C]">Settled to wallet</p>
+          <p className="mt-0.5 text-[11px] text-[#78716C]">
+            Settled to wallet
+            {report.releasedEarningsUsd > 0 ? ` · ${formatPrice(report.releasedEarningsUsd, "USD")}` : ""}
+          </p>
         </div>
 
         <div className="rounded-xl border border-[#E7E0D5] bg-white p-4">
@@ -110,6 +115,7 @@ export function SellerReportSheet({
           </p>
           <p className="mt-0.5 text-[11px] text-[#78716C]">
             Avg order {formatPrice(report.avgOrderRwf, "RWF")}
+            {report.escrowPendingUsd > 0 ? ` · ${formatPrice(report.escrowPendingUsd, "USD")}` : ""}
           </p>
         </div>
       </section>

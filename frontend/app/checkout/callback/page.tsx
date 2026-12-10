@@ -6,7 +6,7 @@ import Link from "next/link";
 import { formatPrice } from "@/lib/api";
 import { useSession } from "@/components/SessionContext";
 import { fetchOrder } from "@/lib/orders";
-import type { Order } from "@/types";
+import type { BatchOrderSummary, Order } from "@/types";
 import { cn } from "@/lib/cn";
 
 const POLL_INTERVAL_MS = 4000;
@@ -31,6 +31,7 @@ export default function CheckoutCallbackPage({
   const { firebaseUser: user, openAuthSheet } = useSession();
   const [orderId, setOrderId] = useState<string | null | undefined>(undefined);
   const [order, setOrder] = useState<Order | null>(null);
+  const [batchOrders, setBatchOrders] = useState<BatchOrderSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState(false);
 
@@ -58,6 +59,7 @@ export default function CheckoutCallbackPage({
         const detail = await fetchOrder(orderId);
         if (cancelled) return;
         setOrder(detail.order);
+        if (detail.batchOrders) setBatchOrders(detail.batchOrders);
         if (detail.order.escrowStatus !== "pending_payment") {
           setSettled(true);
         }
@@ -75,6 +77,11 @@ export default function CheckoutCallbackPage({
   }, [orderId, settled, user]);
 
   const success = order && (order.escrowStatus === "held" || order.escrowStatus === "released");
+  const chargedAmount = order
+    ? batchOrders.length > 1 && typeof order.cartBatchTotal === "number"
+      ? order.cartBatchTotal
+      : order.totalPaid
+    : 0;
 
   return (
     <div className="container-page flex justify-center py-16 pb-24">
@@ -131,15 +138,22 @@ export default function CheckoutCallbackPage({
                 <>
                   You paid{" "}
                   <span className="font-semibold text-foreground">
-                    {formatPrice(order.totalPaid, order.currency)}
+                    {formatPrice(chargedAmount, order.currency)}
                   </span>
-                  . The artisan will be paid once delivery is confirmed.
+                  {batchOrders.length > 1 ? ` across ${batchOrders.length} bag items` : ""}. The artisan will be paid once delivery is confirmed.
                 </>
               )}
             </p>
-            <Link href={`/orders/${order.id}`} className="btn btn-primary mt-8">
-              Track your order
-            </Link>
+            <div className="mt-8 flex flex-wrap justify-center gap-3">
+              <Link href={`/orders/${order.id}`} className="btn btn-primary">
+                Track your order
+              </Link>
+              {batchOrders.length > 1 && (
+                <Link href="/orders" className="btn btn-secondary">
+                  View all bag orders
+                </Link>
+              )}
+            </div>
           </>
         ) : order && order.escrowStatus === "failed" ? (
           <>

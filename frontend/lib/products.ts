@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { getFirebaseAuth } from "@/lib/firebase";
 import { ApiError, publicFetch } from "@/lib/publicApi";
 import { getLocalListings, getLocalStorefrontProfile, updateLocalListing } from "@/lib/localMarket";
 import type {
@@ -164,18 +165,9 @@ export async function fetchFeed(filters: FeedFilters = {}): Promise<ProductFeed>
   params.set("pageSize", String(filters.pageSize ?? 20));
   const qs = params.toString();
   try {
-    const apiFeed = await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`, {
+    return await publicFetch<ProductFeed>(`/products${qs ? `?${qs}` : ""}`, {
       cache: "no-store",
     });
-    const localFeed = filters.page === undefined || filters.page === 1 ? filterLocalFeed(filters) : null;
-    if (!localFeed || localFeed.products.length === 0) {
-      return apiFeed;
-    }
-    const seen = new Set(apiFeed.products.map((p) => p.id));
-    return {
-      ...apiFeed,
-      products: [...localFeed.products.filter((p) => !seen.has(p.id)), ...apiFeed.products],
-    };
   } catch (err) {
     if (err instanceof ApiError && err.status < 500) throw err;
     return filterLocalFeed(filters);
@@ -326,14 +318,12 @@ export async function reserveProduct(productId: string): Promise<{ product: Prod
 
 /** The artisan's own listings (all statuses). */
 export async function fetchMyListings(): Promise<Product[]> {
-  const local = getLocalListings();
-  try {
-    const res = await apiFetch<{ products: Product[] }>("/products/mine");
-    const seen = new Set(res.products.map((p) => p.id));
-    return [...local.filter((p) => !seen.has(p.id)), ...res.products];
-  } catch {
-    return local;
+  const signedIn = Boolean(getFirebaseAuth()?.currentUser);
+  if (!signedIn) {
+    return getLocalListings();
   }
+  const res = await apiFetch<{ products: Product[] }>("/products/mine");
+  return res.products;
 }
 
 /** Fields an artisan may change after creating a listing. */

@@ -568,6 +568,52 @@ function OrderBody({ idPromise }: { idPromise: Promise<{ id: string }> }) {
             )}
           </dl>
 
+        {detail.batchOrders && detail.batchOrders.length > 1 && (
+          <div className="mt-6 rounded-xl border border-border bg-background p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium text-foreground">
+                Items in this bag checkout ({detail.batchOrders.length})
+              </p>
+              {typeof order.cartBatchTotal === "number" && (
+                <span className="tabular-nums-price text-xs font-semibold text-secondary">
+                  Combined payment: {formatPrice(order.cartBatchTotal, order.currency)}
+                </span>
+              )}
+            </div>
+            <ul className="mt-3 divide-y divide-border">
+              {detail.batchOrders.map((item) => {
+                const isCurrent = item.id === order.id;
+                return (
+                  <li key={item.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      {isCurrent ? (
+                        <span className="font-semibold text-foreground">
+                          {item.productTitle} (this order)
+                        </span>
+                      ) : (
+                        <Link
+                          href={`/orders/${item.id}`}
+                          className="font-medium text-accent-strong hover:underline"
+                        >
+                          {item.productTitle}
+                        </Link>
+                      )}
+                      <p className="mt-0.5 text-muted">
+                        Qty {item.quantity}
+                        {item.sku ? ` · SKU ${item.sku}` : ""} ·{" "}
+                        {item.escrowStatus.replaceAll("_", " ")}
+                      </p>
+                    </div>
+                    <span className="tabular-nums-price shrink-0 font-medium text-foreground">
+                      {formatPrice(item.totalPaid, item.currency)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
         {hasOrderBrief && (
           <div className="mt-6 rounded-xl border border-border bg-background p-4 text-sm">
             <p className="font-medium text-foreground">Order brief</p>

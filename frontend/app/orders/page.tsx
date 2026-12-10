@@ -37,32 +37,40 @@ export default function BuyerOrdersPage() {
   const [localOrders, setLocalOrders] = useState<LocalOrder[]>([]);
   const [apiOrders, setApiOrders] = useState<DashboardOrder[]>([]);
   const [loadingApi, setLoadingApi] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [activeInvoice, setActiveInvoice] = useState<InvoiceData | null>(null);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate bag orders from localStorage
-    setLocalOrders(getLocalOrders());
-  }, []);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate bag orders from localStorage when signed out
+    setLocalOrders(firebaseUser ? [] : getLocalOrders());
+  }, [firebaseUser]);
 
   useEffect(() => {
     if (!firebaseUser) return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- track loading while fetching orders
-    setLoadingApi(true);
-    void fetchMyOrders()
-      .then((rows) => {
-        if (!cancelled) setApiOrders(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setApiOrders([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingApi(false);
-      });
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setLoadingApi(true);
+      setApiError(null);
+      return fetchMyOrders()
+        .then((rows) => {
+          if (!cancelled) setApiOrders(rows);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setApiOrders([]);
+            setApiError(err instanceof Error ? err.message : "Could not load your orders.");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingApi(false);
+        });
+    });
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, retryTick]);
 
   const handleConfirmDelivery = (orderId: string) => {
     const updated = updateLocalOrderStatus(orderId, "delivered");
@@ -74,7 +82,9 @@ export default function BuyerOrdersPage() {
     });
   };
 
-  const totalCount = localOrders.length + apiOrders.length;
+  const visibleApiOrders = firebaseUser ? apiOrders : [];
+  const visibleApiError = firebaseUser ? apiError : null;
+  const totalCount = localOrders.length + visibleApiOrders.length;
 
   return (
     <div className="container-page max-w-4xl py-8 pb-24 sm:py-12 lg:pb-14">
@@ -90,7 +100,21 @@ export default function BuyerOrdersPage() {
         </Link>
       </div>
 
-      {loadingApi && totalCount === 0 ? (
+      {visibleApiError ? (
+        <div className="mt-6 card flex flex-wrap items-center justify-between gap-3 border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+          <span>{visibleApiError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setApiError(null);
+              setRetryTick((n) => n + 1);
+            }}
+            className="btn btn-secondary min-h-[36px] px-3 text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loadingApi && totalCount === 0 ? (
         <div className="mt-6 space-y-3">
           <div className="skeleton h-28 w-full rounded-xl" />
           <div className="skeleton h-28 w-full rounded-xl" />
@@ -233,7 +257,7 @@ export default function BuyerOrdersPage() {
             </li>
           ))}
 
-          {apiOrders.map((order) => (
+          {visibleApiOrders.map((order) => (
             <li key={order.id} className="card p-5">
               <Link
                 href={`/orders/${order.id}`}
@@ -257,6 +281,7 @@ export default function BuyerOrdersPage() {
                       </>
                     ) : null}
                     {formatDate(order.createdAt)} · {order.escrowStatus.replaceAll("_", " ")}
+                    {order.cartCheckoutId ? " · Bag checkout" : ""}
                     {order.deliveryAddress ? ` · ${order.deliveryAddress}` : ""}
                   </p>
                 </div>

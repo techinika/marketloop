@@ -161,51 +161,68 @@ async function settleSuccessfulOrders(
   now: string,
 ): Promise<void> {
   for (const order of orders) {
-    if (isOrderSettled(order, isFinal)) continue;
-    const isRts = order.productType === "ready_to_ship";
+    const snap = await db.getDocWithTime<Order>(`${collections.orders}/${order.id}`);
+    if (!snap || isOrderSettled(snap.doc, isFinal)) continue;
+    const current = snap.doc;
+    const isRts = current.productType === "ready_to_ship";
 
     if (isFinal) {
-      await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-        finalPaid: true,
-        productionStatus: "awaiting_delivery",
-        productionStatusAt: now,
-        deliveryDeadline: new Date(Date.now() + DELIVERY_DEADLINE_MS).toISOString(),
-        updatedAt: now,
-      });
-      await notifyFinalPaymentReceived(env, order);
+      const updated = await db.updateDocIf<Order>(
+        `${collections.orders}/${current.id}`,
+        {
+          finalPaid: true,
+          productionStatus: "awaiting_delivery",
+          productionStatusAt: now,
+          deliveryDeadline: new Date(Date.now() + DELIVERY_DEADLINE_MS).toISOString(),
+          updatedAt: now,
+        },
+        snap.updateTime,
+      );
+      if (!updated) continue;
+      await notifyFinalPaymentReceived(env, current);
       continue;
     }
 
     if (isRts) {
-      await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-        escrowStatus: "held",
-        depositPaid: true,
-        finalPaid: true,
-        productionStatus: "awaiting_delivery",
-        productionStatusAt: now,
-        deliveryDeadline: new Date(Date.now() + DELIVERY_DEADLINE_MS).toISOString(),
-        updatedAt: now,
-      });
-      await notifyReadyToShipHeld(env, order);
-      if (order.stockReserved !== true) {
-        await decrementReadyToShipStock(env, order.productId, order.quantity ?? 1);
+      const updated = await db.updateDocIf<Order>(
+        `${collections.orders}/${current.id}`,
+        {
+          escrowStatus: "held",
+          depositPaid: true,
+          finalPaid: true,
+          productionStatus: "awaiting_delivery",
+          productionStatusAt: now,
+          deliveryDeadline: new Date(Date.now() + DELIVERY_DEADLINE_MS).toISOString(),
+          updatedAt: now,
+        },
+        snap.updateTime,
+      );
+      if (!updated) continue;
+      await notifyReadyToShipHeld(env, current);
+      if (current.stockReserved !== true) {
+        await decrementReadyToShipStock(env, current.productId, current.quantity ?? 1);
       }
       continue;
     }
 
-    const startsProduction = order.productionStatus === "pending_deposit";
-    await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-      escrowStatus: "held",
-      depositPaid: true,
-      finalPaid: !needsFinalPayment(order),
-      productionStatus: startsProduction ? "in_production" : order.productionStatus,
-      productionStatusAt: startsProduction ? now : order.productionStatusAt,
-      updatedAt: now,
-    });
-    await notifyPaymentHeld(env, order);
-    const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
-    if (product && product.artisanId === order.artisanId && product.status !== "removed") {
-      await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
+    const startsProduction = current.productionStatus === "pending_deposit";
+    const updated = await db.updateDocIf<Order>(
+      `${collections.orders}/${current.id}`,
+      {
+        escrowStatus: "held",
+        depositPaid: true,
+        finalPaid: !needsFinalPayment(current),
+        productionStatus: startsProduction ? "in_production" : current.productionStatus,
+        productionStatusAt: startsProduction ? now : current.productionStatusAt,
+        updatedAt: now,
+      },
+      snap.updateTime,
+    );
+    if (!updated) continue;
+    await notifyPaymentHeld(env, current);
+    const product = await db.getDoc<Product>(`${collections.products}/${current.productId}`);
+    if (product && product.artisanId === current.artisanId && product.status !== "removed") {
+      await db.updateDoc<Product>(`${collections.products}/${current.productId}`, {
         status: "sold",
         reservedBy: null,
         reservedUntil: null,
@@ -223,38 +240,55 @@ async function failOrdersAndRestoreInventory(
   now: string,
 ): Promise<void> {
   for (const order of orders) {
+    const snap = await db.getDocWithTime<Order>(`${collections.orders}/${order.id}`);
+    if (!snap) continue;
+    const current = snap.doc;
+
     if (isFinal) {
-      if (order.finalPaid === true || order.productionStatus !== "awaiting_final_payment") continue;
-      await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-        finalPaymentReference: null,
-        finalPaymentRedirectUrl: null,
-        updatedAt: now,
-      });
+      if (current.finalPaid === true || current.productionStatus !== "awaiting_final_payment") continue;
+      const updated = await db.updateDocIf<Order>(
+        `${collections.orders}/${current.id}`,
+        {
+          finalPaymentReference: null,
+          finalPaymentRedirectUrl: null,
+          updatedAt: now,
+        },
+        snap.updateTime,
+      );
+      if (!updated) continue;
       await createNotification(
         env,
-        order.buyerId,
+        current.buyerId,
         "final_payment_failed",
         "Remaining payment failed",
-        `The payment of ${order.finalAmount} ${order.currency} for the remaining balance didn't go through. Please try again so the artisan can deliver.`,
-        { orderId: order.id, productId: order.productId },
+        `The payment of ${current.finalAmount} ${current.currency} for the remaining balance didn't go through. Please try again so the artisan can deliver.`,
+        { orderId: current.id, productId: current.productId },
       );
       continue;
     }
 
-    if (order.escrowStatus === "failed") continue;
-    await db.updateDoc<Order>(`${collections.orders}/${order.id}`, {
-      escrowStatus: "failed",
-      updatedAt: now,
-    });
-    if (order.productType === "ready_to_ship") {
-      if (order.stockReserved === true) {
-        await restoreReadyToShipStock(env, order.productId, order.quantity ?? 1);
+    if (current.escrowStatus === "failed") continue;
+    const wasAlreadyRestored = current.inventoryRestored === true;
+    const updated = await db.updateDocIf<Order>(
+      `${collections.orders}/${current.id}`,
+      {
+        escrowStatus: "failed",
+        inventoryRestored: true,
+        updatedAt: now,
+      },
+      snap.updateTime,
+    );
+    if (!updated || wasAlreadyRestored) continue;
+
+    if (current.productType === "ready_to_ship") {
+      if (current.stockReserved === true) {
+        await restoreReadyToShipStock(env, current.productId, current.quantity ?? 1);
       }
     } else {
-      await adjustMadeToOrderSlots(env, order.productId, -1);
-      const product = await db.getDoc<Product>(`${collections.products}/${order.productId}`);
-      if (product && product.artisanId === order.artisanId) {
-        await db.updateDoc<Product>(`${collections.products}/${order.productId}`, {
+      await adjustMadeToOrderSlots(env, current.productId, -1);
+      const product = await db.getDoc<Product>(`${collections.products}/${current.productId}`);
+      if (product && product.artisanId === current.artisanId) {
+        await db.updateDoc<Product>(`${collections.products}/${current.productId}`, {
           status: "active",
           reservedBy: null,
           reservedUntil: null,
@@ -315,7 +349,10 @@ webhookRoutes.post("/paypack", async (c) => {
 
   if (status === "successful") {
     if (event.amount !== undefined && event.amount !== null) {
-      const reportedAmount = Number(event.amount);
+      const validRawAmount =
+        typeof event.amount === "number" ||
+        (typeof event.amount === "string" && event.amount.trim().length > 0);
+      const reportedAmount = validRawAmount ? Number(event.amount) : NaN;
       const expected = expectedBatchAmount(orders, isFinal);
       if (!Number.isFinite(reportedAmount) || Math.abs(reportedAmount - expected) >= 1) {
         console.error(

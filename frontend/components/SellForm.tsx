@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { ApiError, formatPrice, mediaUrl } from "@/lib/publicApi";
+import { formatPrice, mediaUrl } from "@/lib/publicApi";
 import { useSession } from "@/components/SessionContext";
 import {
   fileToDataUrl,
@@ -130,55 +130,59 @@ export function SellForm() {
 
     setSubmitting(true);
     try {
-      let fallbackReason: string | null = null;
-      // Attempt authenticated backend upload & save when signed in and API is reachable.
-      if (userUid && photos.every((p) => p.file)) {
-        try {
-          const files = photos.map((p) => p.file!);
-          const uploads = await presignUploads(files);
-          await Promise.all(uploads.map((u, i) => uploadToPresignedUrl(u, files[i]!)));
-          const product = await createProduct({
-            title: title.trim(),
-            sku: cleanSku || null,
-            description: htmlDescription,
-            category,
-            priceAmount: price,
-            priceCurrency,
-            isNegotiable: false,
-            isBiddingEnabled,
-            conditionNote: "",
-            images: uploads.map((u) => u.key),
-            videoUrl: null,
-            deliveryFee: Number(deliveryFee) || 0,
-            deliveryFeePayer,
-            productType: listingType,
-            tags: [],
-            materials: materialList,
-            region: region.trim() || null,
-            quantityAvailable: isRts ? stock : 0,
-            productionTimeDays: isRts ? 0 : days,
-            isCustomizable: !isRts,
-            customizationOptions: [],
-            allowsReferenceUpload: false,
-          });
-          setCreated({
-            ...product,
-            artisanName: product.artisanName ?? creatorName,
-            artisanStoreName: product.artisanStoreName ?? creatorStoreName,
-          });
-          router.refresh();
-          toast({ title: "Craft published", description: `${product.title} is now live.` });
-          return;
-        } catch (apiErr) {
-          if (apiErr instanceof ApiError && apiErr.status >= 400 && apiErr.status < 500) {
-            setError(apiErr.message);
-            return;
-          }
-          fallbackReason =
-            apiErr instanceof Error ? apiErr.message : "Cloud storage temporarily unavailable";
+      // Signed-in artisans always publish directly to the live catalog API.
+      if (userUid) {
+        const filesToUpload = photos.filter((p) => p.file).map((p) => p.file!);
+        const uploads = filesToUpload.length > 0 ? await presignUploads(filesToUpload) : [];
+        if (uploads.length > 0) {
+          await Promise.all(uploads.map((u, i) => uploadToPresignedUrl(u, filesToUpload[i]!)));
         }
+        let uploadIdx = 0;
+        const imageKeys = photos.map((p) => {
+          if (p.file) {
+            const key = uploads[uploadIdx++]?.key;
+            if (!key) throw new Error("Failed to upload photo");
+            return key;
+          }
+          if (p.presetPath) return p.presetPath;
+          throw new Error("Please upload a valid image file.");
+        });
+
+        const product = await createProduct({
+          title: title.trim(),
+          sku: cleanSku || null,
+          description: htmlDescription,
+          category,
+          priceAmount: price,
+          priceCurrency,
+          isNegotiable: false,
+          isBiddingEnabled,
+          conditionNote: "",
+          images: imageKeys,
+          videoUrl: null,
+          deliveryFee: Number(deliveryFee) || 0,
+          deliveryFeePayer,
+          productType: listingType,
+          tags: [],
+          materials: materialList,
+          region: region.trim() || null,
+          quantityAvailable: isRts ? stock : 0,
+          productionTimeDays: isRts ? 0 : days,
+          isCustomizable: !isRts,
+          customizationOptions: [],
+          allowsReferenceUpload: false,
+        });
+        setCreated({
+          ...product,
+          artisanName: product.artisanName ?? creatorName,
+          artisanStoreName: product.artisanStoreName ?? creatorStoreName,
+        });
+        router.refresh();
+        toast({ title: "Craft published", description: `${product.title} is now live.` });
+        return;
       }
 
+      const fallbackReason: string | null = null;
       const now = new Date().toISOString();
       const titleTokens = title
         .trim()
